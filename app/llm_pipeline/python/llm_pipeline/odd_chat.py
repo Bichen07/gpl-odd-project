@@ -654,6 +654,7 @@ def answer(
     dry_run: bool = False,
     log: bool = True,
     attachment: Optional[Dict[str, Any]] = None,
+    analysis_state: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     run_dir = Path(run_dir)
     briefing = load_briefing(run_dir)
@@ -670,6 +671,13 @@ def answer(
             str(attachment.get("source") or "lasso"),
         )
         model_question = question + "\n\n" + selection["prompt"]
+    if analysis_state and analysis_state.get("version") == "analysis_state/v1":
+        model_question += (
+            "\n\nDashboard view context (selection and playhead only, not trial evidence). "
+            "Use it to interpret references like 'here' or 'selected'. "
+            "Verify trial IDs against run artifacts and disclose missing measurements.\n"
+            + json.dumps(analysis_state, ensure_ascii=False, separators=(",", ":"))
+        )
     messages = build_messages(
         briefing, model_question, history, cluster_summaries=cluster_summaries
     )
@@ -744,7 +752,7 @@ def answer(
         asked_line, sent_line = _display_exchange(asked, sent)
         result = {
             "answer": text,
-            "citations": [],
+            "citations": citations,
             "requested": requested,
             "asked": asked_line,
             "sent": sent_line,

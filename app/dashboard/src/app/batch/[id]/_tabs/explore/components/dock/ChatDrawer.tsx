@@ -5,6 +5,9 @@ import { Box, Fab, IconButton, Paper, Stack, TextField, Typography } from "@mui/
 import { Chat, Key } from "@mui/icons-material";
 import OddQA from "../../../../analyze/panels/OddQA";
 import { TRIAL_DRAG_TYPE, useChatUi, type TrialAttachment } from "./chatContext";
+import { useAppSelector } from "../../redux/hooks";
+import { buildAnalysisState } from "@/app/_shared/utils/analysisState";
+import { readReplayerActor, readReplayerTime } from "@/app/_shared/utils/replayerClock";
 
 type Corner = "br" | "bl" | "tr" | "tl";
 
@@ -37,6 +40,13 @@ export default function ChatDrawer({
   folder: string | null;
 }) {
   const chat = useChatUi();
+  const trialIds = useAppSelector((state) => state.batch.selectedTrialIds.value);
+  const filteredCount = useAppSelector((state) => state.batch.filteredTrialIds.length);
+  const mode = useAppSelector((state) => state.batch.timeOrS);
+  const paused = useAppSelector((state) => state.batch.clipPaused);
+  const grouping = useAppSelector((state) => state.batch.viewerMode);
+  const metricId = useAppSelector((state) => state.batch.selectedMetric?.kpi.id ?? null);
+  const fullHeatmap = useAppSelector((state) => state.batch.showFullHeatmap);
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [over, setOver] = useState(false);
@@ -225,6 +235,12 @@ export default function ChatDrawer({
                 onOpenSetup={() => setShowKey(true)}
                 attachment={chat.attachment}
                 onClearAttachment={() => chat.setAttachment(null)}
+                captureAnalysisState={() => buildAnalysisState({
+                  batchId, run: folder, trialIds, filteredCount, mode, paused,
+                  seconds: readReplayerTime(batchId),
+                  actor: readReplayerActor(batchId, folder),
+                  view: { grouping, metricId, fullHeatmap },
+                })}
                 compact
               />
             ) : (

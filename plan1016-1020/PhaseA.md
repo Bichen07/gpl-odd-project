@@ -61,6 +61,8 @@ Useful artifacts:
 
 ## User checks
 
+- [x] Local Phase A scope accepted on 2026-11-07. Future perception capture and production canonical persistence remain deferred.
+
 1. Open the capability card: collision must show `derived`; primary verdict must be
    `insufficient_data`; assumptions must remain separate from primary inputs.
 2. Open the visibility evidence: all three fields must show `unavailable` with a

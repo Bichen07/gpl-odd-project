@@ -17,7 +17,11 @@
 | --- | --- |
 | {Open the actual page, select the case, perform one operation.} | {State what should appear and where.} |
 
-Keep this to one to three checks that the user can perform now. State when no user action is needed.
+Keep this to one to three checks the user can perform now. Record completion and known issues separately.
+
+- [ ] User check · {Entry point, action, and visible expected result.}
+- [ ] Known issue or deferred work · {Impact and next action, or state that none is known.}
+- [x] Verified item · {Use a checked box only after recording actual evidence.}
 
 ## Appendix — implementation evidence
 
@@ -33,6 +37,6 @@ Keep this to one to three checks that the user can perform now. State when no us
 
 **Compatibility** · {When a format or UI changes, state which old inputs still work, how new and old readers coexist, and the test/rollback gate for retiring either path.}
 
-**Handoff and gate** · {Requirement → output/test trace, remaining work or limits, and what the next phase can read. State the exact decision still needed. After acceptance, record the decision/date and separate phase commit before starting the next phase.}
+**Handoff and gate** · {Requirement → output/test trace, limits, and what the next phase can read. When required checks pass, record the outcome and commit the phase separately before continuing. If a material decision or required check is open, state exactly what is needed and why it blocks the next phase. Routine reviewer checks may remain open.}
 
 Update this record after meaningful changes. Keep failed or reverted attempts in the appendix only when they affect reproducibility or the next decision. Use links for lengthy logs and inventories. For a future phase, describe intended work under `planned`. Follow the phase gates in [§16 of the implementation plan](1016-1020implement_plan.md#16-mandatory-per-phase-record-and-user-verification-protocol).

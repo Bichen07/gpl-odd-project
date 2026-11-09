@@ -14,6 +14,8 @@
 
 ## What you need to check
 
+- [x] Phase B accepted by the user on 2026-11-09 and committed as `5043b30`.
+
 On your laptop, use [the README SSH steps](../README.md#option-a--development-mode-default-laptop-workflow) and open [Batch 8](http://127.0.0.1:13000/batch/8). Load Case Study 3 in **Saves** and select **C0: Pass First Safe**. Jump to **9.70 s** and pause. Check that the card names, behaviour, and evidence are easy to associate with their vehicles when zooming. **Vehicle cards** toggles the overlays. **Cluster summary** opens the previous caption. Approve Phase B when this presentation meets your needs.
 
 ## Appendix

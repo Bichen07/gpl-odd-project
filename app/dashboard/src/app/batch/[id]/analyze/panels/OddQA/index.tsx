@@ -21,6 +21,8 @@ import {
 } from "@mui/material";
 import { MoreHoriz, PushPin, Send, InfoOutlined, History } from "@mui/icons-material";
 import type { ChatTurn } from "../../types";
+import type { AnalysisState } from "@/app/_shared/utils/analysisState";
+import { answerScopes, type AnswerScope, type GuidedAnswer } from "@/app/_shared/utils/guidedQa";
 import { useOddChatSync, type ConversationSummary, type TrialAttachment } from "../../../_tabs/explore/components/dock/chatContext";
 
 function exchangeValue(value: string | null | undefined): string {
@@ -54,6 +56,7 @@ export default function OddChatPanel({
   onClearAttachment,
   compact = false,
   reloadToken = 0,
+  captureAnalysisState,
 }: {
   batchId: string;
   folder: string;
@@ -65,6 +68,7 @@ export default function OddChatPanel({
   compact?: boolean;
   /** Bumped when the ODD Q&A tab is opened or clicked again. Reloads the newest log. */
   reloadToken?: number;
+  captureAnalysisState?: () => AnalysisState;
 }) {
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -73,6 +77,10 @@ export default function OddChatPanel({
   const [missing, setMissing] = useState<string[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [question, setQuestion] = useState("");
+  const [sentState, setSentState] = useState<AnalysisState | null>(null);
+  const [guidedScope, setGuidedScope] = useState<"auto" | AnswerScope>("auto");
+  const [guidedTurn, setGuidedTurn] = useState<{ question: string; result: GuidedAnswer } | null>(null);
+  const guided = Boolean(captureAnalysisState);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
@@ -95,6 +103,10 @@ export default function OddChatPanel({
   const requestGen = useRef(0);
   const reloading = useRef(false);
   const folderKey = `${batchId}|${folder}`;
+  useEffect(() => {
+    setSentState(null);
+    setGuidedTurn(null);
+  }, [folderKey, conversationId]);
 
   const share = useCallback((
     id: string | null,
@@ -362,7 +374,7 @@ export default function OddChatPanel({
     const q = question.trim();
     if (!q || asking) return;
     const activeConversationId = conversationId ?? "default";
-    if (!String(apiKey).trim()) {
+    if (!guided && !String(apiKey).trim()) {
       setAskError("Enter the API key in Model setup first.");
       onOpenSetup();
       return;
@@ -383,12 +395,14 @@ export default function OddChatPanel({
           },
           ...conversations,
         ];
-    sync.claim();
-    share(activeConversationId, history, listedNow, {
-      briefingAvailable,
-      missing,
-      pendingQuestion: q,
-    });
+    if (!guided) {
+      sync.claim();
+      share(activeConversationId, history, listedNow, {
+        briefingAvailable,
+        missing,
+        pendingQuestion: q,
+      });
+    }
     try {
       const res = await fetch("/api/odd-chat", {
         method: "POST",
@@ -400,17 +414,26 @@ export default function OddChatPanel({
           question: q,
           model,
           apiKey: String(apiKey).trim(),
+          analysisState: captureAnalysisState?.(),
+          guided,
+          scope: guidedScope,
           attachment: attachment
             ? { trial_ids: attachment.trialIds, source: attachment.source }
             : undefined,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!res.ok) {
+        if (data.requiresApiKey) onOpenSetup();
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      setSentState(data.analysisState?.state ?? null);
+      if (data.guidedAnswer) setGuidedTurn({ question: q, result: data.guidedAnswer });
       setQuestion("");
-      await loadHistory(activeConversationId);
+      if (!data.local) await loadHistory(activeConversationId);
     } catch (e) {
       setAskError(e instanceof Error ? e.message : String(e));
+      setQuestion(q);
       share(activeConversationId, history, conversations, {
         briefingAvailable,
         missing,
@@ -526,6 +549,11 @@ export default function OddChatPanel({
         </Typography>
       )}
 
+      {sentState && (
+        <Typography variant="caption" color="text.secondary" sx={{ mb: 1 }}>
+          Last context sent · {sentState.selection.total ? `${sentState.selection.total} selected trial(s)` : "No selected trial"} · {sentState.replayer.seconds == null ? "Playhead unavailable" : `${sentState.replayer.seconds.toFixed(2)} s`}{sentState.actor ? ` · Track ${sentState.actor.trackId} (trial ${sentState.actor.trialId})` : ""}
+        </Typography>
+      )}
       {!compact && (
       <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap">
         <Chip size="small" label={`model: ${model}`} variant="outlined" />
@@ -661,7 +689,7 @@ export default function OddChatPanel({
         <Stack alignItems="center" sx={{ py: 2 }}>
           <CircularProgress size={22} />
         </Stack>
-      ) : !briefingAvailable ? (
+      ) : !briefingAvailable && !guided ? (
         <Alert severity="info">
           <Typography variant="body2">
             <strong>Not available yet.</strong> Build the briefing first (needs S2 boundary
@@ -705,7 +733,7 @@ export default function OddChatPanel({
               gap: 1.5,
             }}
           >
-            {history.length === 0 && !pendingQuestion ? (
+            {history.length === 0 && !pendingQuestion && !guidedTurn ? (
               <Typography variant="body2" color="text.secondary" sx={{ m: "auto", textAlign: "center" }}>
                 Ask a question about this run.
               </Typography>
@@ -821,6 +849,30 @@ export default function OddChatPanel({
                 </Box>
               </Box>
             )}
+            {guidedTurn && (
+              <Paper variant="outlined" sx={{ p: 1.25 }}>
+                <Chip size="small" label={answerScopes[guidedTurn.result.scope]} />
+                {guidedTurn.result.answer && <>
+                  <Typography variant="caption" display="block" sx={{ mt: 0.75 }}>{guidedTurn.question}</Typography>
+                  <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", mt: 0.5 }}>{guidedTurn.result.answer}</Typography>
+                </>}
+                {guidedTurn.result.citations.map((citation) => (
+                  <Typography key={citation.label} variant="caption" display="block">
+                    {citation.href ? <a href={citation.href} target="_blank" rel="noreferrer">{citation.label}</a> : citation.label}
+                  </Typography>
+                ))}
+                {guidedTurn.result.limitations.map((limit) => <Typography key={limit} variant="caption" display="block">{limit}</Typography>)}
+                {guidedTurn.result.suggestions.length > 0 && (
+                  <Stack direction="row" flexWrap="wrap">
+                    {guidedTurn.result.suggestions.slice(0, 3).map((suggestion) => (
+                      <Button key={suggestion} size="small" onClick={() => { setGuidedScope("auto"); setQuestion(suggestion); }}>{suggestion}</Button>
+                    ))}
+                    <Button size="small" aria-label="Dismiss suggestions" onClick={() =>
+                      setGuidedTurn({ ...guidedTurn, result: { ...guidedTurn.result, suggestions: [] } })}>Dismiss</Button>
+                  </Stack>
+                )}
+              </Paper>
+            )}
           </Box>
 
           {askError && (
@@ -847,6 +899,11 @@ export default function OddChatPanel({
             </Typography>
           )}
 
+          {guided && <TextField select size="small" label="Question scope" value={guidedScope}
+            onChange={(event) => setGuidedScope(event.target.value as "auto" | AnswerScope)} sx={{ mb: 1 }}>
+            <MenuItem value="auto">Auto</MenuItem>
+            {Object.entries(answerScopes).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+          </TextField>}
           <Stack direction="row" spacing={1} alignItems="flex-end">
             <TextField
               fullWidth
@@ -870,7 +927,7 @@ export default function OddChatPanel({
               onClick={() => {
                 void ask();
               }}
-              disabled={asking || !question.trim() || !apiKey}
+              disabled={asking || !question.trim() || (!guided && !apiKey)}
               aria-label="Send"
               sx={{ minWidth: 48, height: 48, borderRadius: 3 }}
             >

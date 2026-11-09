@@ -88,6 +88,7 @@ import {
   resolveReplayerClusterCaption,
 } from "@/app/_shared/utils/replayerCaption";
 import { resolveReplayerFocusTrial } from "@/app/_shared/utils/replayerFocusTrial";
+import { clearReplayerTime, recordReplayerActor, recordReplayerTime } from "@/app/_shared/utils/replayerClock";
 
 type ReplayerAnnotation = {
   id: string;
@@ -103,6 +104,7 @@ type ReplayerAnnotation = {
 type AnnotationDocument = {
   schema_version: string; trial_id: string; annotations: ReplayerAnnotation[];
   evidenceUrl: string;
+  run: string;
   capability?: { verdict?: string; detection?: string };
   visibility?: string;
 };
@@ -349,6 +351,7 @@ const Replayer = () => {
     (ReplayerAnnotation & Pick<AnnotationDocument, "evidenceUrl" | "capability" | "visibility">) | null
   >(null);
   const [showActorCards, setShowActorCards] = useState(true);
+  useEffect(() => () => { if (batchId) clearReplayerTime(batchId); }, [batchId]);
   const [showClusterSummary, setShowClusterSummary] = useState(false);
   const [actorCardSide, setActorCardSide] = useState<"auto" | "left" | "right">("auto");
   const annotationLayersRef = useRef<Record<string, Container>>({});
@@ -482,7 +485,7 @@ const Replayer = () => {
             if (!response.ok) continue;
             const data = await response.json();
             if (data.status === "ok") {
-              loaded[`${egoName}:${label}`] = { ...data.annotations, evidenceUrl, capability: data.capability, visibility: data.visibility };
+              loaded[`${egoName}:${label}`] = { ...data.annotations, run: folder, evidenceUrl, capability: data.capability, visibility: data.visibility };
             }
           } catch {
             // The artifact is optional for older packs. Do not substitute prose.
@@ -1881,6 +1884,7 @@ const Replayer = () => {
 
           if (timeTypographyRef.current) {
             timeTypographyRef.current.innerText = time.toFixed(3);
+            if (batchId) recordReplayerTime(batchId, time);
           }
           if (timeSliderRef.current) {
             const inputElement = timeSliderRef.current.querySelector("input");
@@ -2128,9 +2132,12 @@ const Replayer = () => {
               .stroke({ color: "#aab9c8", width: 1 });
             label.position.set(x + 8, y + 7);
             label.hitArea = new Rectangle(-8, -7, w, h);
-            if (first) label.on("pointertap", () => setSelectedAnnotation({
-              ...first, evidenceUrl: document.evidenceUrl, capability: document.capability, visibility: document.visibility,
-            }));
+            if (first) label.on("pointertap", () => {
+              if (batchId) recordReplayerActor({ batchId, run: document.run, trialId: String(document.trial_id), trackId: String(first.actor.track_id) });
+              setSelectedAnnotation({
+                ...first, evidenceUrl: document.evidenceUrl, capability: document.capability, visibility: document.visibility,
+              });
+            });
             layer.addChild(card, label);
             rendered.push(`${name}: ${behavior}${event ? ` · ${event.short_label}` : ""}`);
           }
@@ -2142,7 +2149,7 @@ const Replayer = () => {
       }
     }
     return () => cleanup.forEach((remove) => remove());
-  }, [annotationsByPanel, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
+  }, [annotationsByPanel, batchId, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
 
   // Recenter on the focus ego when the right-click trace target changes (paused).
   useEffect(() => {

@@ -4,7 +4,7 @@
 
 This is the single delivery plan for the 27 requirements in [the meeting record](1016-1020meeting.md). It incorporates the feasibility audit, research decisions, and phase gates from the [historical meeting plan](1016-1020meeting_plan.md). The meeting record remains the requirement authority.
 
-**Current position (2026-11-09)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) passed original Replayer verification with a local saved-analysis fixture and was accepted by the user. Phase C is next. Follow §1.3 for sequence and §16 for acceptance. The technical section numbers are stable reference IDs.
+**Current position (2026-11-09)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) was accepted by the user. [Phase C](PhaseC.md) passed its state, scope, citation, and no-execution checks. [Phase D](PhaseD.md) is next. Follow §1.3 for sequence and §16 for phase gates.
 
 **Analyst workflow** · Explore trials in Heatmap, Parameter Space, and Projection Space (existing) → inspect actor actions and capability limits in Replayer (A/B) → ask evidence-grounded questions (C) → approve bounded actions (D) → compare scenario families in native and explicitly aligned spaces (E) → evaluate the full workflow and add voice (F). Archived motion supports deterministic replay today. Stronger perception and avoidability findings require run-bound evidence, as described in §5.
 
@@ -212,7 +212,7 @@ The R numbers preserve meeting traceability; they are **not** implementation ord
 
 ### 1.4 How to read and execute this document
 
-Complete each phase's verification, record evidence, and stop for user acceptance. After acceptance, record the decision and make the separate phase commit before beginning the next phase (§16).
+Verify each phase, record the evidence, and make a separate phase commit before beginning the next phase. Follow §16 to decide whether an open item requires user confirmation.
 
 #### Phase A — trustworthy single-case evidence (R05–R10, R24)
 
@@ -248,7 +248,7 @@ Complete each phase's verification, record evidence, and stop for user acceptanc
 4. Change the chat route/prompt so the server assembles the minimal evidence bundle. The first Phase-C version returns only answer, citations, limitations, and at most three dismissible suggestions; it cannot execute a tool.
 5. Test fixed questions in every scope, identical state hashing, missing-data disclosure, citation display, and a rejected suggestion causing no state change.
 - **Required evidence:** state schema fixtures, router-evaluation report, answer UI test, no-side-effect E2E test.
-- **Stop:** user approves the glossary, scope names, limit wording, and suggestion behaviour.
+- **Review:** provide a checklist for the glossary, scope names, limit wording, and suggestion behaviour. Apply §16 if a required check fails.
 
 #### Phase D — add constrained, auditable agent tools (R04, R11, R17–R18)
 
@@ -996,8 +996,8 @@ This protocol is mandatory for every implementation Phase. It makes the phase re
 3. At the approved plan gate for the current Phase, change only its record to `in_progress`. Complete its baseline, actual data-status classification, planned verification, and scope boundary before the first implementation change.
 4. A later Phase may be refined while another Phase is active only where work overlaps (for example, recording an API dependency or an agreed schema). It must remain `planned`; do not implement its exclusive files/features, run its acceptance tests as a completion claim, or alter its status.
 5. During implementation, update the current Phase record after every meaningful loop: add/modify/delete/rename file entries, design decisions, failed/reverted attempts, test commands/results, generated artifacts, and blockers.
-6. When code/tests are ready, set the current record to `awaiting_user_acceptance`. Complete its user acceptance table with only operations that are currently available to the user and their observable expected results.
-7. Stop implementation. Do not begin the next Phase's task implementation until the user explicitly accepts the current record. After acceptance, record the decision/date, make the separate Phase commit, mark the record `complete`, then change the next Phase record from `planned` to `in_progress`.
+6. Complete the user checklist with available operations and observable expected results. Mark each check with its actual outcome and list remaining limits separately.
+7. When required verification passes and no material decision remains, mark the phase `complete`, commit it separately, and start the next phase. Routine user checks can remain open in the record. Use `awaiting_user_acceptance` for a material decision that needs the user's input and `blocked` for a required check that cannot pass. State the exact decision or missing evidence and pause at that gate. This rule governs the phase handoffs throughout this document. Approval of individual agent operations and approval of Phase D's execution policy remain separate requirements.
 
 ### 16.2 Required content of every `Phase*.md`
 

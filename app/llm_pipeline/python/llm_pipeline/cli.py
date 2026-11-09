@@ -105,6 +105,8 @@ def main() -> None:
     oc.add_argument("--no-log", action="store_true", help="Do not append to odd_chat_log.jsonl")
     oc.add_argument("--attachment-json", default=None,
                     help="JSON {trial_ids, source} for a plot selection")
+    oc.add_argument("--analysis-state-json", default=None,
+                    help="Validated analysis_state/v1 Dashboard context")
 
     ct = sub.add_parser(
         "conversation-trials",
@@ -192,6 +194,10 @@ def main() -> None:
         attachment = None
         if args.attachment_json and Path(args.attachment_json).is_file():
             attachment = _json.loads(Path(args.attachment_json).read_text(encoding="utf-8"))
+        analysis_state = (
+            _json.loads(Path(args.analysis_state_json).read_text(encoding="utf-8"))
+            if args.analysis_state_json else None
+        )
         result = answer(
             Path(args.run_dir),
             args.question,
@@ -203,6 +209,7 @@ def main() -> None:
             dry_run=args.dry_run,
             log=not args.no_log,
             attachment=attachment,
+            analysis_state=analysis_state,
         )
         out = _json.dumps(result, indent=2)
     elif args.cmd == "conversation-trials":

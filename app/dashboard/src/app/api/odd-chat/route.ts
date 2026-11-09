@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { spawn } from "child_process";
+import { createHash } from "node:crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { runArtifactPath } from "@/app/api/_lib/runArtifactPaths";
+import { validateAnalysisState } from "@/app/_shared/utils/analysisState";
+import { classifyGuidedQuestion, explainGuidedScope } from "@/app/_shared/utils/guidedQa";
+import { selectedEvidenceAnswer } from "./selectedEvidence";
 
 /**
  * S5 (part 2) — ODD Q&A over one run's `odd_chat_briefing.json`.
@@ -69,6 +73,7 @@ function findProjectRoot(start: string): string {
 }
 
 function resolveRunDir(batchId: string, folder: string): string | null {
+  if (!/^\d+$/.test(batchId) || !/^[\w=.+-]+$/.test(folder) || folder === "." || folder === "..") return null;
   const projectRoot = findProjectRoot(process.cwd());
   const runDir = path.join(projectRoot, "results", `batch${batchId}`, folder);
   return fs.existsSync(runDir) ? runDir : null;
@@ -235,6 +240,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
   }
 
+
   const briefingPath = runArtifactPath(runDir, "oddBriefing");
   const briefingAvailable = fs.existsSync(briefingPath);
   let missing: string[] = [];
@@ -361,11 +367,35 @@ export async function POST(req: NextRequest) {
   if (!question) {
     return NextResponse.json({ error: "question is required" }, { status: 400 });
   }
+  let analysisState: { state: ReturnType<typeof validateAnalysisState>; sha256: string } | undefined;
+  if (body.guided === true && body.analysisState === undefined) {
+    return NextResponse.json({ error: "Guided Q&A requires Dashboard context." }, { status: 400 });
+  }
+  if (body.analysisState !== undefined) {
+    try {
+      const state = validateAnalysisState(body.analysisState, batchId, folder);
+      analysisState = { state, sha256: createHash("sha256").update(JSON.stringify(state)).digest("hex") };
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid Dashboard context." }, { status: 400 });
+    }
+  }
 
   const projectRoot = findProjectRoot(process.cwd());
   const runDir = resolveRunDir(batchId, folder);
   if (!runDir) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
+  }
+  const guided = body.guided === true && analysisState != null;
+  if (guided && analysisState) {
+    const scope = classifyGuidedQuestion(question, body.scope);
+    const local = explainGuidedScope(scope, question);
+    if (local) return NextResponse.json({ guidedAnswer: local, analysisState, local: true });
+    if (/selected (?:trial|actor|vehicle)|playhead|doing here|at this time|目前|選取|這台車/i.test(question)) {
+      return NextResponse.json({ guidedAnswer: selectedEvidenceAnswer(runDir, analysisState.state), analysisState, local: true });
+    }
+    if (!apiKey.trim()) {
+      return NextResponse.json({ error: "This question uses the model. Enter the API key first.", requiresApiKey: true }, { status: 400 });
+    }
   }
   if (!fs.existsSync(runArtifactPath(runDir, "oddBriefing"))) {
     return NextResponse.json(
@@ -421,6 +451,11 @@ export async function POST(req: NextRequest) {
     "0.1",
   ];
   if (attachmentPath) args.push("--attachment-json", attachmentPath);
+  if (analysisState) {
+    const statePath = path.join(tmpDir, "analysis-state.json");
+    fs.writeFileSync(statePath, JSON.stringify(analysisState.state), "utf-8");
+    args.push("--analysis-state-json", statePath);
+  }
 
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
   if (apiKey) {
@@ -464,7 +499,17 @@ export async function POST(req: NextRequest) {
       try {
         const jsonStart = stdout.indexOf("{");
         const parsed = JSON.parse(stdout.slice(jsonStart));
-        resolve(NextResponse.json(parsed));
+        const citations = Array.isArray(parsed.citations)
+          ? parsed.citations.filter((value: unknown) => typeof value === "string").slice(0, 6)
+              .map((label: string) => ({ label })) : [];
+        resolve(NextResponse.json({
+          ...parsed, ...(analysisState ? { analysisState } : {}),
+          ...(guided ? { guidedAnswer: {
+            scope: "data_grounded", answer: "", citations,
+            limitations: ["Model explanation grounded in retrieved artifacts. Missing evidence remains unknown."],
+            suggestions: ["What evidence is available for the selected trial?"],
+          } } : {}),
+        }));
       } catch {
         resolve(
           NextResponse.json(
