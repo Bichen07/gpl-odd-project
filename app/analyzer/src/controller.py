@@ -40,6 +40,7 @@ from collections import defaultdict
 from pprint import pprint
 from copy import deepcopy
 import torch
+import re
 import requests
 import numpy as np
 import pandas as pd
@@ -1302,6 +1303,27 @@ class TrajectoryAnalysisController(Controller):
         except (OSError, yaml.YAMLError):
             return {"status": "unavailable", "reason": "visibility_evidence_unreadable"}
         return {"status": "ok", "evidence": evidence}
+
+    @get("/action-annotations/{batch_id:int}/{run_folder:str}/{cluster_folder:str}")
+    async def action_annotations(
+        self, batch_id: int, run_folder: str, cluster_folder: str
+    ) -> Dict[str, Any]:
+        """Read generated actor/time annotations without executing analysis."""
+        if not re.fullmatch(r"[A-Za-z0-9_.=+-]+", run_folder) or run_folder in {".", ".."} or not re.fullmatch(r"cluster\d+", cluster_folder):
+            return {"status": "invalid_path"}
+        path = (RESULTS_DIR / f"batch{batch_id}" / run_folder / cluster_folder / "processed" / "action_annotations.yaml").resolve()
+        if not path.is_relative_to(RESULTS_DIR.resolve()):
+            return {"status": "invalid_path"}
+        if not path.is_file():
+            return {"status": "unavailable", "reason": "action_annotations_not_found"}
+        try:
+            with path.open(encoding="utf-8") as source:
+                annotations = yaml.safe_load(source) or {}
+            from action_annotation_schema import validate_action_annotations
+            validate_action_annotations(annotations)
+        except (OSError, yaml.YAMLError, ValueError):
+            return {"status": "unavailable", "reason": "action_annotations_unreadable"}
+        return {"status": "ok", "annotations": annotations}
 
     @get("/progress")
     async def analysis_progress_status(self) -> Dict[str, Any]:

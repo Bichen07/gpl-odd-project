@@ -2,7 +2,6 @@
 
 import chroma from "chroma-js";
 import { SVGScene } from "@pixi-essentials/svg";
-import { styled } from "@mui/material/styles";
 import {
   Application,
   Assets,
@@ -11,6 +10,8 @@ import {
   Texture,
   Sprite,
   Container,
+  Rectangle,
+  Text,
   PI_2,
 } from "pixi.js";
 import {
@@ -30,8 +31,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
 } from "@mui/material";
-import { toggleButtonGroupClasses } from "@mui/material/ToggleButtonGroup";
-import { PlayArrow, Redo, Stop, ArrowDropDown } from "@mui/icons-material";
+import { PlayArrow, Stop, ArrowDropDown } from "@mui/icons-material";
 import {
   useEffect,
   useMemo,
@@ -89,6 +89,43 @@ import {
 } from "@/app/_shared/utils/replayerCaption";
 import { resolveReplayerFocusTrial } from "@/app/_shared/utils/replayerFocusTrial";
 
+type ReplayerAnnotation = {
+  id: string;
+  actor: { track_id: number | string; name: string; role: string };
+  verb: string;
+  short_label: string;
+  start_time: number;
+  end_time: number;
+  evidence: { status: string; source: string; method: string; action: string };
+  measurements: { key: string; value: number; unit: string; status: string }[];
+};
+
+type AnnotationDocument = {
+  schema_version: string; trial_id: string; annotations: ReplayerAnnotation[];
+  evidenceUrl: string;
+  capability?: { verdict?: string; detection?: string };
+  visibility?: string;
+};
+
+const EVENT_CONTEXT_SECONDS = 1.8;
+const ACTION_TRANSITION_SECONDS = 0.65;
+
+function compactMetrics(annotation: ReplayerAnnotation): string {
+  const read = (key: string) => annotation.measurements.find((item) => item.key === key);
+  const start = read("start_speed"), end = read("target_speed"), acceleration = read("acceleration");
+  if (start && end) {
+    return `${start.value.toFixed(1)} → ${end.value.toFixed(1)} ${end.unit}` +
+      (acceleration ? ` · ${acceleration.value.toFixed(2)} ${acceleration.unit}` : "");
+  }
+  return [
+    ["min_clearance_m", "Clearance"], ["min_distance_m", "Min. distance"],
+    ["min_ttc_s", "TTC"], ["heading_change_deg", "Heading change"],
+  ].flatMap(([key, label]) => {
+    const metric = read(key);
+    return metric ? [`${label} ${metric.value} ${metric.unit}`] : [];
+  }).slice(0, 2).join(" · ");
+}
+
 const clusteringDuration = 5;
 const afterClusteringDuration = 3;
 const PARAMETER_PAIR_MARKER_COLORS = [
@@ -100,21 +137,6 @@ const PARAMETER_PAIR_MARKER_COLORS = [
   "#558b2f",
 ];
 
-const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
-  [`& .${toggleButtonGroupClasses.grouped}`]: {
-    margin: theme.spacing(0.5),
-    border: 0,
-    borderRadius: theme.shape.borderRadius,
-    [`&.${toggleButtonGroupClasses.disabled}`]: {
-      border: 0,
-    },
-  },
-  [`& .${toggleButtonGroupClasses.middleButton},& .${toggleButtonGroupClasses.lastButton}`]:
-    {
-      marginLeft: -1,
-      borderLeft: "1px solid transparent",
-    },
-}));
 
 const globalStorage = {
   ITRI: {
@@ -244,8 +266,6 @@ const Replayer = () => {
     };
   } | null>(null);
 
-  const [redrawHandled, setRedrawHandled] = useState(false);
-  const replayerPaneKeyRef = useRef<string>("");
 
   const clusterInfo = useAppSelector(
     (state) => state.batch.selectedClusterInfos,
@@ -322,7 +342,16 @@ const Replayer = () => {
     clusterLabel: string;
     anchor: HTMLElement;
   } | null>(null);
-
+  const [annotationsByPanel, setAnnotationsByPanel] = useState<
+    Record<string, AnnotationDocument>
+  >({});
+  const [selectedAnnotation, setSelectedAnnotation] = useState<
+    (ReplayerAnnotation & Pick<AnnotationDocument, "evidenceUrl" | "capability" | "visibility">) | null
+  >(null);
+  const [showActorCards, setShowActorCards] = useState(true);
+  const [showClusterSummary, setShowClusterSummary] = useState(false);
+  const [actorCardSide, setActorCardSide] = useState<"auto" | "left" | "right">("auto");
+  const annotationLayersRef = useRef<Record<string, Container>>({});
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -432,6 +461,41 @@ const Replayer = () => {
     clusteringResult,
     getClusterCaption,
   ]);
+
+  // Phase B annotations are generated from action.yaml by the Analyzer. Fetching
+  // is read-only; a missing artifact simply yields no labels rather than a caption.
+  useEffect(() => {
+    if (batchId == null) return undefined;
+    const controller = new AbortController();
+    setAnnotationsByPanel({});
+    const load = async () => {
+      const loaded: Record<string, AnnotationDocument> = {};
+      for (const [egoName, rawContext] of Object.entries(clusterAnalysisByEgo ?? {})) {
+        const context = rawContext;
+        const folder = typeof context?.folder === "string" ? context.folder : null;
+        if (!folder) continue;
+        for (const [label, trial] of Object.entries(context?.medoids ?? {})) {
+          try {
+            const query = new URLSearchParams({ batch: String(batchId), ego: egoName, run: folder, cluster: label, trial: String(trial) });
+            const evidenceUrl = `/api/replayer-evidence?${query}`;
+            const response = await fetch(evidenceUrl, { signal: controller.signal });
+            if (!response.ok) continue;
+            const data = await response.json();
+            if (data.status === "ok") {
+              loaded[`${egoName}:${label}`] = { ...data.annotations, evidenceUrl, capability: data.capability, visibility: data.visibility };
+            }
+          } catch {
+            // The artifact is optional for older packs. Do not substitute prose.
+          }
+        }
+      }
+      if (!controller.signal.aborted) setAnnotationsByPanel(loaded);
+    };
+    void load();
+    return () => {
+      controller.abort();
+    };
+  }, [batchId, clusterAnalysisByEgo]);
 
   useEffect(() => {
     if (clipTimeManualOverride != null && clipTimePaused) {
@@ -584,6 +648,18 @@ const Replayer = () => {
       }
     }
 
+    const eventTimes = new Set(markers.map((marker) => marker.t.toFixed(2)));
+    for (const document of Object.values(annotationsByPanel)) {
+      if (selected.size && !selected.has(String(document.trial_id))) continue;
+      for (const item of document.annotations) {
+        const t = item.start_time;
+        if ((item.verb !== "collision" && item.verb !== "conflict") || t < 0 ||
+            t > timelineMaxSec || eventTimes.has(t.toFixed(2))) continue;
+        eventTimes.add(t.toFixed(2));
+        markers.push({ key: `evidence:${t}`, kind: "medoid", egoName: "", clusterLabel: "",
+          title: "", legendLabel: "", t, text: "", color: theme.palette.primary.main, shape: "circle" });
+      }
+    }
     return markers.sort(
       (a, b) =>
         a.t - b.t ||
@@ -598,17 +674,8 @@ const Replayer = () => {
     theme.palette.primary.main,
     timeOrS,
     timelineMaxSec,
+    annotationsByPanel,
   ]);
-
-  const timelineMarkerLegend = useMemo(() => {
-    const seen = new Set<string>();
-    return timelineMarkers.filter((marker) => {
-      const key = `${marker.kind}:${marker.legendLabel}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [timelineMarkers]);
 
   const egoKinematicsFor = useCallback(
     (egoName: string, medoidId: string | undefined) => {
@@ -1184,7 +1251,7 @@ const Replayer = () => {
           const container = document.getElementById(
             `replayer-${egoName}-cluster${label}-canvas-container`,
           );
-          if (container == null || viewer?.app == null) continue;
+          if (container == null || !viewer.app.renderer || viewer.viewport.destroyed) continue;
           const { width, height } = container.getBoundingClientRect();
           if (width <= 0 || height <= 0) continue;
           viewer.app.renderer.resize(width, height);
@@ -1194,21 +1261,21 @@ const Replayer = () => {
     });
     return () => cancelAnimationFrame(handle);
   }, [visibleClusterKey, viewers, isClusterWindowVisible]);
+  const canvasLayoutKey = trajectoryAnalysis == null ? "main" :
+    Object.entries(clusterInfo ?? {}).map(([ego, labels]) =>
+      `${ego}:${Object.keys(labels ?? {}).sort().join(",")}`).sort().join("|");
+  const useClusterCanvases = clusteringResult != null && splitMode && viewerMode === "interaction-cluster";
   useEffect(() => {
-    if (redrawHandled) {
-      console.log("REDRAW Replayer Already, Return");
-      return;
-    }
-    console.log("REDRAW Replayer");
+    let cancelled = false;
+    const apps: Application[] = [];
+    const preventPageScroll = (event: WheelEvent) => event.preventDefault();
 
     const initApp = async () => {
       console.log("INIT APP");
       const egoTexture = (await Assets.load("/car.png")) as Texture;
+      if (cancelled) return;
       if (
-        clusteringResult != null &&
-        // splitMode &&
-        // clusterInfo != null &&
-        viewerMode === "interaction-cluster"
+        useClusterCanvases
       ) {
         // let totalWindowsCount = 0;
         // for (const egoName of Object.keys(clusterInfo)) {
@@ -1270,10 +1337,17 @@ const Replayer = () => {
               antialias: true,
               autoDensity: true,
             });
+            if (cancelled) {
+              app.destroy(false, { children: true });
+              return;
+            }
+            apps.push(app);
+            app.canvas.addEventListener("wheel", preventPageScroll, { passive: false });
 
             const sceneNode = new Container();
             sceneNode.scale.y = -1;
             const map = await SVGScene.from("/map.svg");
+            if (cancelled) return;
             const bounds = map.getLocalBounds();
             sceneNode.addChild(map);
 
@@ -1282,7 +1356,9 @@ const Replayer = () => {
               screenHeight: app.canvas.height,
               worldWidth: bounds.width,
               worldHeight: bounds.height,
-              events: app.renderer.events, // the interaction module is important for wheel to work properly when renderer.view is placed or scaled
+              events: app.renderer.events,
+              passiveWheel: false,
+              stopPropagation: true,
             });
             viewport.drag().pinch().wheel();
             app.stage.addChild(viewport);
@@ -1324,7 +1400,7 @@ const Replayer = () => {
         }
         appData.nViewers = Object.keys(flatViewers).length;
         setViewers(newViewers);
-      } else if (trajectoryAnalysis == null) {
+      } else {
         console.log("MAIN INIT APP SELECT");
         appData.nViewers = 1;
         if (containerRef.current == null || canvasRef.current == null) {
@@ -1343,10 +1419,17 @@ const Replayer = () => {
           antialias: true,
           autoDensity: true,
         });
+        if (cancelled) {
+          app.destroy(false, { children: true });
+          return;
+        }
+        apps.push(app);
+        app.canvas.addEventListener("wheel", preventPageScroll, { passive: false });
 
         const sceneNode = new Container();
         sceneNode.scale.y = -1;
         const map = await SVGScene.from("/map.svg");
+        if (cancelled) return;
         const bounds = map.getLocalBounds();
         sceneNode.addChild(map);
 
@@ -1355,7 +1438,9 @@ const Replayer = () => {
           screenHeight: app.canvas.height,
           worldWidth: bounds.width,
           worldHeight: bounds.height,
-          events: app.renderer.events, // the interaction module is important for wheel to work properly when renderer.view is placed or scaled
+          events: app.renderer.events,
+          passiveWheel: false,
+          stopPropagation: true,
         });
         viewport.drag().pinch().wheel();
         app.stage.addChild(viewport);
@@ -1366,65 +1451,23 @@ const Replayer = () => {
             main: { app, viewport, sceneNode, egoTexture },
           },
         });
-      } else {
-        console.log("NO REDRAW AT ALL");
-        setRedrawHandled(true);
       }
       // console.log("REDRAWHANDLED TO TRUE");
       // dispatch(batchSlice.actions.setReplayerRedrawHandled(true));
     };
 
-    initApp();
+    void initApp().catch((error) => {
+      if (!cancelled) console.error("Could not initialize Replayer canvases", error);
+    });
 
     return () => {
-      if (viewers == null) {
-        return;
-      }
-      console.log("destroy app");
-      for (const egoName of Object.keys(viewers ?? {})) {
-        for (const viewer of Object.values(viewers[egoName] ?? {})) {
-          viewer?.sceneNode?.destroy({ children: true, context: true });
-          viewer?.viewport?.destroy({ children: true, context: true });
-          // viewer?.app?.destroy();
-        }
+      cancelled = true;
+      for (const app of apps) {
+        app.canvas.removeEventListener("wheel", preventPageScroll);
+        app.destroy(false, { children: true });
       }
     };
-  }, [redrawHandled]);
-
-  useEffect(() => {
-    // Full Pixi rebuild only when pane labels (or the trial filter) change.
-    // Switching between two k=4 clusterings keeps the same panes — just
-    // re-run DRAW AGENTS (deps include clusteringResult) without destroying
-    // WebGL contexts (that freeze was killing batch-7 dual-ego selects).
-    const paneKey =
-      clusterInfo == null
-        ? ""
-        : Object.keys(clusterInfo)
-            .sort()
-            .map(
-              (ego) =>
-                `${ego}:${Object.keys(clusterInfo[ego] ?? {})
-                  .sort()
-                  .join(",")}`,
-            )
-            .join("|");
-    const filterKey = `${filteredTrialIds.length}:${filteredTrialIds[0] ?? ""}:${filteredTrialIds[filteredTrialIds.length - 1] ?? ""}`;
-    const next = `${paneKey}||${filterKey}`;
-    if (replayerPaneKeyRef.current === next && viewers != null) {
-      return;
-    }
-    replayerPaneKeyRef.current = next;
-    setRedrawHandled(false);
-  }, [clusterInfo, filteredTrialIds, viewers]);
-
-  useEffect(() => {
-    // Switching time↔s mode needs a rebuild once. Do NOT rebuild on every
-    // selectedTrialIds change — that made medoid/highlight toggles destroy
-    // WebGL and redraw all agents.
-    if (timeOrS === "s") {
-      setRedrawHandled(false);
-    }
-  }, [timeOrS]);
+  }, [canvasLayoutKey, useClusterCanvases, timeOrS]);
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
       if (event.code === "Space") {
@@ -1485,6 +1528,7 @@ const Replayer = () => {
         const viewport = viewer.viewport;
         const sceneNode = viewer.sceneNode;
         const app = viewer.app;
+        if (sceneNode.destroyed || viewport.destroyed) continue;
 
         newViewerData[egoName][viewerName] = {
           agentsData: {},
@@ -1495,6 +1539,9 @@ const Replayer = () => {
         const agentsData = newViewerData[egoName][viewerName].agentsData;
         const shapes = newViewerData[egoName][viewerName].shapes;
         sceneNode.addChild(shapes);
+        const annotationLayer = new Container();
+        app.stage.addChild(annotationLayer);
+        annotationLayersRef.current[`${egoName}:${viewerName}`] = annotationLayer;
 
         const metricValueMapping: { [trialId: string]: number } = {};
 
@@ -1877,7 +1924,6 @@ const Replayer = () => {
     console.log("Set Viewer Data");
     setViewerData(newViewerData);
     setLoading(false);
-    setRedrawHandled(true);
 
     return () => {
       for (const egoName of Object.keys(newViewerData)) {
@@ -1885,7 +1931,11 @@ const Replayer = () => {
           newViewerData[egoName],
         )) {
           const app = viewers[egoName][viewerName].app;
-          app.ticker.remove(item.tick);
+          app.ticker?.remove(item.tick);
+          const layerKey = `${egoName}:${viewerName}`;
+          const annotationLayer = annotationLayersRef.current[layerKey];
+          if (annotationLayer && !annotationLayer.destroyed) annotationLayer.destroy({ children: true });
+          delete annotationLayersRef.current[layerKey];
           for (const trial of Object.values(item.agentsData)) {
             for (const agent of Object.values(trial)) {
               if (!agent.graphics.destroyed) {
@@ -1893,7 +1943,7 @@ const Replayer = () => {
               }
             }
           }
-          item.shapes.destroy({ children: true, context: true });
+          if (!item.shapes.destroyed) item.shapes.destroy({ children: true, context: true });
         }
       }
     };
@@ -1981,6 +2031,119 @@ const Replayer = () => {
     }
   }, [selectedTrialIds, viewerData, clipTimePaused, replayerTraceTrialId, replayerTraceByCluster, timeOrS]);
 
+  // Keep screen-space cards attached to the vehicle even while playback is paused.
+  useEffect(() => {
+    const cleanup: (() => void)[] = [];
+    for (const [egoName, panes] of Object.entries(viewerData ?? {})) {
+      for (const [viewerName, pane] of Object.entries(panes)) {
+        const layer = annotationLayersRef.current[`${egoName}:${viewerName}`];
+        const viewer = viewers?.[egoName]?.[viewerName];
+        if (!layer || layer.destroyed || !viewer) continue;
+        const { app, viewport, sceneNode } = viewer;
+        const document = annotationsByPanel[`${egoName}:${viewerName}`];
+        const trial = document && pane.agentsData[String(document.trial_id)];
+        const records = document?.annotations ?? [];
+        let previousTransform = "";
+        const draw = () => {
+          if (layer.destroyed || viewport.destroyed) return;
+          const { width, height } = app.renderer.screen;
+          const transform = [viewport.x, viewport.y, viewport.scale.x, viewport.scale.y,
+            sceneNode.pivot.x, sceneNode.pivot.y, sceneNode.rotation, width, height].join(":");
+          if (transform === previousTransform) return;
+          previousTransform = transform;
+          for (const child of layer.removeChildren()) child.destroy({ children: true });
+          app.canvas.dataset.actionLabels = "";
+          if (!showActorCards || timeOrS !== "time" || !document || !trial) return;
+          // Reserve the top row for Replayer controls and the optional summary.
+          const occupied = [48, 48];
+          const rendered: string[] = [];
+          for (const [name, agent] of Object.entries(trial)) {
+            const graphic = agent.sprite ?? agent.graphics;
+            if (graphic.destroyed || graphic.alpha === 0 || !agent.getPositionAtTime(displayTimeSec)) continue;
+            const actor = graphic.getGlobalPosition();
+            if (actor.x < 0 || actor.y < 0 || actor.x > width || actor.y > height) continue;
+            const actorRecords = records.filter((item) => item.actor.name === name);
+            const spans = actorRecords.filter((item) => item.end_time > item.start_time);
+            const current = spans.findLast((item) =>
+              displayTimeSec >= item.start_time && displayTimeSec < item.end_time);
+            const ended = current ? undefined : spans.findLast((item) =>
+              displayTimeSec >= item.end_time && displayTimeSec < item.end_time + ACTION_TRANSITION_SECONDS);
+            const recentEvents = actorRecords.filter((item) =>
+              item.end_time === item.start_time && displayTimeSec >= item.start_time &&
+              displayTimeSec < item.start_time + EVENT_CONTEXT_SECONDS);
+            const latestTime = Math.max(...recentEvents.map((item) => item.start_time));
+            const latestEvents = recentEvents.filter((item) => item.start_time === latestTime);
+            const event = latestEvents.find((item) => item.verb === "collision")
+              ?? latestEvents.find((item) => item.evidence.action === "NEAR_MISS") ?? latestEvents[0];
+            const action = current ?? ended;
+            const first = event ?? action;
+            const behavior = action ? `${ended ? "Ended: " : ""}${action.short_label}` : "No labelled manoeuvre";
+            const interval = action && `${action.start_time.toFixed(1)}–${action.end_time.toFixed(1)} s`;
+            const actionMetrics = action && compactMetrics(action);
+            const eventMetrics = event && compactMetrics(event);
+            const contextTime = event?.start_time ?? ended?.end_time ?? action?.start_time;
+            const position = contextTime == null ? null : agent.getPositionAtTime(contextTime);
+            let context: string | undefined;
+            if (position && contextTime != null && (event || (action && action.verb !== "stopped"))) {
+              const neighbours = Object.entries(trial).flatMap(([otherName, other]) => {
+                if (otherName === name || (event && name !== "Ego" && otherName !== "Ego")) return [];
+                const point = other.getPositionAtTime(contextTime);
+                return point ? [{ name: otherName, distance: Math.hypot(point.x - position.x, point.y - position.y) }] : [];
+              });
+              const nearest = neighbours.sort((a, b) => a.distance - b.distance)[0];
+              if (nearest) {
+                context = `${nearest.name} · ${nearest.distance.toFixed(1)} m centre gap at ${contextTime.toFixed(1)} s`;
+              }
+            }
+            const lines = [
+              interval ? `${behavior} · ${interval}` : behavior,
+              actionMetrics,
+              event && `${event.short_label}${event.verb === "conflict" && name !== "Ego" ? " with Ego" : ""} at ${event.start_time.toFixed(2)} s`,
+              eventMetrics || context,
+            ].filter(Boolean);
+            const textWidth = Math.max(30, Math.min(228, width / 2 - 24));
+            const title = new Text({ text: name, style: { fill: "#193653", fontSize: 14, fontWeight: "bold" } });
+            const body = new Text({
+              text: lines.join("\n"),
+              style: { fill: "#203149", fontSize: 13, lineHeight: 18, wordWrap: true, wordWrapWidth: textWidth },
+            });
+            const label = new Container({
+              eventMode: first ? "static" : "none",
+              cursor: first ? "pointer" : "default",
+            });
+            body.y = title.height + 4;
+            label.addChild(title, body);
+            const w = Math.min(244, width / 2 - 10), h = label.height + 16;
+            const preferred = actorCardSide === "right" ? 1 : actorCardSide === "left" ? 0 : name === "Ego" ? 0 : 1;
+            const side = (actorCardSide === "auto" ? [preferred, 1 - preferred] : [preferred]).find((index) =>
+              occupied[index] + h <= height - 8 && w < width / 2 - 8);
+            if (side == null) { label.destroy({ children: true }); continue; }
+            const x = side === 0 ? 8 : width - w - 8;
+            const y = occupied[side];
+            occupied[side] += h + 7;
+            const card = new Graphics()
+              .moveTo(actor.x, actor.y).lineTo(side === 0 ? x + w : x, y + h / 2)
+              .stroke({ color: "#6b8296", width: 1, alpha: 0.42 })
+              .roundRect(x, y, w, h, 8).fill({ color: "#f8fbff", alpha: 0.96 })
+              .stroke({ color: "#aab9c8", width: 1 });
+            label.position.set(x + 8, y + 7);
+            label.hitArea = new Rectangle(-8, -7, w, h);
+            if (first) label.on("pointertap", () => setSelectedAnnotation({
+              ...first, evidenceUrl: document.evidenceUrl, capability: document.capability, visibility: document.visibility,
+            }));
+            layer.addChild(card, label);
+            rendered.push(`${name}: ${behavior}${event ? ` · ${event.short_label}` : ""}`);
+          }
+          app.canvas.dataset.actionLabels = rendered.join(" | ");
+        };
+        draw();
+        app.ticker.add(draw);
+        cleanup.push(() => app.ticker?.remove(draw));
+      }
+    }
+    return () => cleanup.forEach((remove) => remove());
+  }, [annotationsByPanel, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
+
   // Recenter on the focus ego when the right-click trace target changes (paused).
   useEffect(() => {
     if (viewerData == null || viewers == null || timeOrS !== "time") return;
@@ -1992,7 +2155,7 @@ const Replayer = () => {
       for (const viewerName of Object.keys(viewerData[egoName])) {
         const agentsData = viewerData[egoName][viewerName].agentsData;
         const viewer = viewers[egoName]?.[viewerName];
-        if (viewer == null) continue;
+        if (!viewer || viewer.sceneNode.destroyed || viewer.viewport.destroyed) continue;
         const focus = cameraFocusRef.current;
         const focusId = resolveReplayerFocusTrial({
           availableTrialIds: Object.keys(agentsData),
@@ -2216,7 +2379,7 @@ const Replayer = () => {
                   const panelKey = `${egoName}:${label}`;
                   const captionOptions = listClusterCaptions(egoName, label);
                   const panelCaption = getClusterCaption(egoName, label);
-                  if (!panelCaption || timeOrS !== "time") return null;
+                  if (!showClusterSummary || !panelCaption || timeOrS !== "time") return null;
                   const motiveKey = panelKey;
                   const hasSelector = captionOptions.length > 1;
                   const hasMotive = Boolean(panelCaption.motiveSummary);
@@ -2319,7 +2482,7 @@ const Replayer = () => {
         <Box sx={{ flex: 1, minWidth: 0, width: "100%", position: "relative" }}>
           <canvas id="replayer-main-main-canvas" ref={canvasRef}></canvas>
         </Box>
-        {firstActiveCaption && timeOrS === "time" && (
+        {showClusterSummary && firstActiveCaption && timeOrS === "time" && (
           <>
             <Box
               sx={{
@@ -2399,6 +2562,19 @@ const Replayer = () => {
     >
       {canvases}
 
+      <Stack direction="row" gap={1} sx={{ px: 1, flexShrink: 0 }}>
+        <ToggleButton size="small" value="actor-cards" selected={showActorCards}
+          onChange={() => setShowActorCards((visible) => !visible)}>Vehicle cards</ToggleButton>
+        {showActorCards && <ToggleButtonGroup size="small" exclusive value={actorCardSide}
+          aria-label="Vehicle card placement" onChange={(_, side) => { if (side) setActorCardSide(side); }}>
+          <ToggleButton value="auto">Auto</ToggleButton>
+          <ToggleButton value="left">Left</ToggleButton>
+          <ToggleButton value="right">Right</ToggleButton>
+        </ToggleButtonGroup>}
+        <ToggleButton size="small" value="cluster-summary" selected={showClusterSummary}
+          onChange={() => setShowClusterSummary((visible) => !visible)}>Cluster summary</ToggleButton>
+      </Stack>
+
       <Stack
         sx={{
           width: "100%",
@@ -2426,7 +2602,7 @@ const Replayer = () => {
             defaultValue={0}
             sx={{ width: "100%", p: 0 }}
             step={0.001}
-            max={99.5}
+            max={100}
             onChange={(event: any, value) => {
               if (timeOrS === "time") {
                 const message = event.detail?.message;
@@ -2460,13 +2636,13 @@ const Replayer = () => {
               {timelineMarkers.map((marker) => (
                 <Tooltip
                   key={marker.key}
-                  title={`${marker.title} • ${marker.egoName} — t = ${marker.t.toFixed(2)} s\n${marker.text}`}
+                  title={`${marker.t.toFixed(2)} s`}
                   placement="top"
                 >
                   <Box
                     component="button"
                     type="button"
-                    aria-label={`${marker.title}, event at ${marker.t.toFixed(2)} seconds`}
+                    aria-label={`Jump to ${marker.t.toFixed(2)} seconds`}
                     onClick={() => {
                       dispatch(batchSlice.actions.setClipPaused(true));
                       dispatch(
@@ -2505,38 +2681,6 @@ const Replayer = () => {
             </Box>
           )}
         </Box>
-        {timeOrS === "time" && timelineMarkerLegend.length > 0 && (
-          <Stack
-            direction="row"
-            spacing={1.25}
-            flexWrap="wrap"
-            sx={{ width: "99%", pl: 0.5, mt: -0.25 }}
-          >
-            {timelineMarkerLegend.map((marker) => (
-              <Typography
-                key={`${marker.kind}:${marker.legendLabel}`}
-                variant="caption"
-                sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}
-              >
-                <Box
-                  component="span"
-                  sx={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: marker.shape === "circle" ? "50%" : "1px",
-                    bgcolor: marker.color,
-                    border: "1px solid rgba(0,0,0,0.35)",
-                    transform:
-                      marker.shape === "diamond" ? "rotate(45deg)" : undefined,
-                  }}
-                />
-                {marker.kind === "medoid"
-                  ? `${marker.egoName} C${marker.clusterLabel} medoid`
-                  : `Pair ${marker.legendLabel}`}
-              </Typography>
-            ))}
-          </Stack>
-        )}
         <Stack direction="row" alignItems="center" sx={{ width: "100%", pr: 1 }}>
           {timeOrS === "time" ? (
             <>
@@ -2630,6 +2774,52 @@ const Replayer = () => {
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={selectedAnnotation != null}
+        onClose={() => setSelectedAnnotation(null)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Evidence — {selectedAnnotation?.short_label ?? "annotation"}</DialogTitle>
+        <DialogContent>
+          {selectedAnnotation && (
+            <Stack spacing={1.25} sx={{ pt: 0.5 }}>
+              <Typography variant="body2">
+                <b>Actor:</b> {selectedAnnotation.actor.name} (track {selectedAnnotation.actor.track_id}; {selectedAnnotation.actor.role})
+              </Typography>
+              <Typography variant="body2">
+                <b>Interval:</b> {selectedAnnotation.start_time.toFixed(2)}–{selectedAnnotation.end_time.toFixed(2)} s
+              </Typography>
+              <Typography variant="body2">
+                <b>Evidence:</b> {selectedAnnotation.evidence.status} from {selectedAnnotation.evidence.source} via {selectedAnnotation.evidence.method}.
+              </Typography>
+              <Typography variant="body2">
+                Capability {selectedAnnotation.capability?.verdict ?? "unavailable"} · Detection {selectedAnnotation.capability?.detection ?? "unavailable"} · Visibility {selectedAnnotation.visibility ?? "unavailable"}
+              </Typography>
+              <Typography variant="body2">Causal relationship unavailable</Typography>
+              <Stack direction="row" gap={2}>
+                <a href={selectedAnnotation.evidenceUrl + "&kind=action"} target="_blank" rel="noreferrer">Action source</a>
+                {selectedAnnotation.capability && <a href={selectedAnnotation.evidenceUrl + "&kind=capability"} target="_blank" rel="noreferrer">Capability source</a>}
+                {selectedAnnotation.visibility && <a href={selectedAnnotation.evidenceUrl + "&kind=visibility"} target="_blank" rel="noreferrer">Visibility source</a>}
+              </Stack>
+              {selectedAnnotation.measurements.length > 0 && (
+                <Box>
+                  <Typography variant="subtitle2">Measurements</Typography>
+                  {selectedAnnotation.measurements.map((measurement) => (
+                    <Typography key={measurement.key} variant="body2">
+                      {measurement.key}: {measurement.value} {measurement.unit} ({measurement.status})
+                    </Typography>
+                  ))}
+                </Box>
+              )}
+              <Typography variant="caption" color="text.secondary">
+                This label describes a deterministic action event. It is not a perception, intent, legal-responsibility, certification, or avoidability conclusion.
+              </Typography>
+            </Stack>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Stack direction="row" sx={{ position: "absolute" }}>
         <Menu
           id="color-menu"
@@ -2659,55 +2849,6 @@ const Replayer = () => {
             );
           })}
         </Menu>
-        <StyledToggleButtonGroup>
-          {/* <ToggleButton */}
-          {/*   value="colormode" */}
-          {/*   size="small" */}
-          {/*   selected={false} */}
-          {/*   onChange={(event) => { */}
-          {/*     handleMenuAnchorClick(event); */}
-          {/*     setMenuOpened("color"); */}
-          {/*   }} */}
-          {/* > */}
-          {/*   <ColorLensIcon /> */}
-          {/*   <ArrowDropDownIcon /> */}
-          {/* </ToggleButton> */}
-          {/* <MetricSelection */}
-          {/*   opened={menuOpened === "metric"} */}
-          {/*   setOpened={() => setMenuOpened("metric")} */}
-          {/*   handleClose={handleMenuClose} */}
-          {/* /> */}
-          {/* <ToggleButton */}
-          {/*   value="showing-legend" */}
-          {/*   size="small" */}
-          {/*   selected={showLegend} */}
-          {/*   onChange={(event) => { */}
-          {/*     setShowLegend((prev) => !prev); */}
-          {/*   }} */}
-          {/* > */}
-          {/*   <ArticleIcon /> */}
-          {/* </ToggleButton> */}
-          {/* <ToggleButton */}
-          {/*   size="small" */}
-          {/*   value="split-mode" */}
-          {/*   selected={splitMode} */}
-          {/*   onChange={() => setSplitMode((prev) => !prev)} */}
-          {/* > */}
-          {/*   <SplitscreenIcon /> */}
-          {/* </ToggleButton> */}
-          <ToggleButton
-            value="redraw"
-            size="small"
-            selected={false}
-            onChange={(event) => {
-              // console.log("set redraw handled, set to false");
-              // dispatch(batchSlice.actions.setReplayerRedrawHandled(false));
-              setRedrawHandled((prev) => !prev);
-            }}
-          >
-            <Redo />
-          </ToggleButton>
-        </StyledToggleButtonGroup>
       </Stack>
     </Stack>
   );

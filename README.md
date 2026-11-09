@@ -167,7 +167,7 @@ So when the schema UI shows `#0 null` / `#1 number` under nested fields, it mean
 
 
 
-### Terminal 2 — Start the Dashboard
+### Dashboard — start over SSH, open on your laptop
 
 The Dashboard can run in **development** or **production** mode. Both use port **3000** — only one can run at a time.
 
@@ -184,7 +184,9 @@ The Dashboard can run in **development** or **production** mode. Both use port *
 
 **Why** `bun run start` **fails with “Could not find a production build”:** `start` is production mode. Run `bun run build` first (once per code change), or switch to dev mode below.
 
-#### Option A — Development mode (recommended for lab use)
+#### Option A — Development mode (default laptop workflow)
+
+Run these commands in your existing SSH terminal, from the repository root on the lab server:
 
 ```bash
 cd app/dashboard
@@ -202,6 +204,13 @@ You should see something like:
 ✓ Ready
 ```
 
+**Open Batch 8 on your laptop (after Bun shows `Ready`)**
+
+1. **Laptop SSH terminal** · Leave the Dashboard command above running on the lab server.
+2. **Laptop (new local terminal)** · Run `ssh -N -L 127.0.0.1:13000:127.0.0.1:3000 my-ubuntu-server` and leave it open. Use your usual SSH host in place of `my-ubuntu-server`. If Bun prints a different port, replace `3000` with that port.
+3. **Laptop Chrome** · Open [http://127.0.0.1:13000/batch/8](http://127.0.0.1:13000/batch/8).
+
+For Phase B, follow the [Batch 8 Replayer quick check](#phase-b--batch-8-replayer-quick-check) after the server is ready.
 
 
 #### Option B — Production mode
@@ -224,6 +233,22 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser. This is
 > **If** `bun run build` **fails**, see [ISSUES.md](./ISSUES.md) for the fix.
 
 > **Port already in use (**`EADDRINUSE`**):** Another Dashboard is already running. Use the existing tab, or stop it (`kill $(lsof -ti :3000)` or close the terminal running `dev`/`start`), then start again.
+
+#### Phase B — Batch 8 Replayer quick check
+
+1. From the **repository root**, generate the annotations for existing Batch 8 results. Use a Python environment with PyYAML, such as the project’s `analyzer` environment.
+
+   ```bash
+   python3 scripts/build_phase_b_annotations.py --batch-id 8
+   ```
+
+   With all three Batch 8 analysis folders present, expect `Phase-B annotations written: 15`. The script uses existing `action.yaml` files under `results/batch8/` and updates the run manifests. The Replayer reads these local files through the Dashboard, so this check works without a separate Analyzer server, simulation run, or LLM key. The saved-analysis picker still uses the configured Payload service.
+
+2. Start the Dashboard using **Option A** above. Open [Batch 8](http://localhost:3000/batch/8), using the port printed by Bun if it picked another one.
+3. In **Saves**, click **Open local Case Study 3 (Phase B)**. This loads the archived analysis and motion ZIPs from `data/paper_casestudies/case3/` and selects `3_cluster_s=0.8032` in the original Dashboard. Then select **Clustering → Medoid → C0: Pass First Safe**. If you use a Payload save instead, select that same clustering manually.
+4. In **Replayer**, hover over the timeline dots and select **9.70 s**. The vehicle cards identify each visible medoid vehicle and show its current annotated behaviour. Click CuttingIn’s card to inspect its evidence. **Vehicle cards** toggles the overlays, and **Cluster summary** restores the original text box. Scroll over the canvas to zoom.
+
+The local button reads the existing ZIP format into the same Dashboard state as a Payload save. The old temporary `lab_casestudy3.fixture.zip` entry uses this same local loader. Regular Payload saves load as before and gain cards when their selected medoid matches the local evidence. If cards are absent, check the selected clustering and generated annotations. See [Phase B verification](plan1016-1020/PhaseB.md) for the current status.
 
 ---
 

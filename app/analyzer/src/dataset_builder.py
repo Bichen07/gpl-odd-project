@@ -1932,6 +1932,7 @@ def process_medoid(
     trial_info = (trials_meta or {}).get(trial_id) if trials_meta else None
     trial_events = trial_info.get("events") if isinstance(trial_info, dict) else None
     action_yaml_path = write_path(cluster_dir, "action.yaml")
+    action_annotations_yaml_path = write_path(cluster_dir, "action_annotations.yaml")
     visibility_yaml_path = write_path(cluster_dir, "visibility.yaml")
     capability_yaml_path = write_path(cluster_dir, "capability.yaml")
     desc_path = write_path(cluster_dir, "description.txt")
@@ -1953,6 +1954,11 @@ def process_medoid(
         )
         action_data_for_ctx = action_data
         save_action_yaml(action_data, action_yaml_path)
+        from action_annotations import build_action_annotations, save_action_annotations
+        save_action_annotations(
+            build_action_annotations(action_data, trial_id=trial_id),
+            action_annotations_yaml_path,
+        )
         from visibility_analysis import (
             build_visibility_evidence,
             evaluate_profile_response_window,
@@ -2051,7 +2057,7 @@ def process_medoid(
         if not map_yaml.is_file():
             print("  ⚠️  action/description built WITHOUT junction info — run "
                   "map assets first (--map-only)")
-        print(f"  ✓ Generated action.yaml + visibility.yaml + capability.yaml + description.txt (prose)")
+        print(f"  ✓ Generated action.yaml + action_annotations.yaml + visibility.yaml + capability.yaml + description.txt (prose)")
     except Exception as e:
         print(f"  ⚠️  Action/description generation failed: {e}")
         return False
@@ -2314,6 +2320,7 @@ def process_trial_to_dir(
     action_data = None
     traj_for_desc = None
     action_yaml_path = write_path(out_dir, "action.yaml")
+    action_annotations_yaml_path = write_path(out_dir, "action_annotations.yaml")
     visibility_yaml_path = write_path(out_dir, "visibility.yaml")
     capability_yaml_path = write_path(out_dir, "capability.yaml")
     desc_path = None if thin_parameter_space_side else write_path(out_dir, "description.txt")
@@ -2335,6 +2342,11 @@ def process_trial_to_dir(
             conflict_relevance_m=conflict_relevance_m,
         )
         save_action_yaml(action_data, action_yaml_path)
+        from action_annotations import build_action_annotations, save_action_annotations
+        save_action_annotations(
+            build_action_annotations(action_data, trial_id=str(trial_id)),
+            action_annotations_yaml_path,
+        )
         from visibility_analysis import build_visibility_evidence, save_visibility_evidence
         ego_actor = next(
             (str(agent.get("track_id")) for agent in action_data.get("agents", []) if str(agent.get("role")).lower() == "ego"),
@@ -3592,6 +3604,9 @@ def main():
         trajectory_projection_pairs=trajectory_projection_pairs_data or None,
         parameter_space_pairs=manifest_param_pairs,
     )
+    from action_annotations import index_run_annotations
+
+    index_run_annotations(run_dir, manifest)
     with manifest_path.open("w") as f:
         json.dump(manifest, f, indent=2)
 

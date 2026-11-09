@@ -83,6 +83,39 @@ export default function Saves(props: Props) {
     new Set(),
   );
   const [deletingSaves, setDeletingSaves] = useState(false);
+  const localCaseName = "Open local Case Study 3 (Phase B)";
+
+  const loadLocalCase = async () => {
+    setLoadingFilename(localCaseName);
+    try {
+      const read = async (file: string) => {
+        const response = await fetch(`/api/local-case-study-3?file=${file}`);
+        if (!response.ok) {
+          const data = await response.json().catch(() => null);
+          throw new Error(data?.error ?? `Could not read local ${file} (HTTP ${response.status}).`);
+        }
+        return response;
+      };
+      const [archive, clustering] = await Promise.all([read("analysis"), read("clustering")]);
+      const zip = await JSZip.loadAsync(await archive.arrayBuffer());
+      const entry = Object.values(zip.files).find((file) => !file.dir && file.name.endsWith(".json"));
+      if (!entry) throw new Error("The local analysis archive has no JSON file.");
+      const analysis = JSON.parse(await entry.async("string"));
+      const ego = analysis.ITRI;
+      if (!ego?.mfpca?.full) throw new Error("The local archive has no ITRI full-trajectory analysis.");
+      ego.trajectoriesFileinfo = { url: "/api/local-case-study-3?file=motion" };
+      ego.heatmapFileinfo = null;
+      ego.fullHeatmaps = [];
+      ego.mfpca.full.clustering = [await clustering.json()];
+      dispatch(batchSlice.actions.setTrajectoryAnalysis(ensureTrajectoryAnalysisUniqueness(analysis).analysis));
+      dispatch(batchSlice.actions.selectSavedClustering({ ITRI: { durationMode: "full", clusteringIndex: 0 } }));
+      setActiveSaveId(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load local Case Study 3.");
+    } finally {
+      setLoadingFilename(null);
+    }
+  };
   /** Prevent double auto-save of the same raw→uniqueness pair (Strict Mode / re-clicks). */
   const autoSavingUniquenessRef = useRef<Set<string>>(new Set());
 
@@ -376,6 +409,14 @@ export default function Saves(props: Props) {
             </Stack>
           )}
           <Stack sx={{ mb: 2, width: "100%" }} rowGap={1}>
+            {String(batchId) === "8" && (
+              <LoadingButton variant="outlined" size="small"
+                loading={loadingFilename === localCaseName}
+                disabled={loadingFilename != null}
+                onClick={() => void loadLocalCase()}>
+                {localCaseName}
+              </LoadingButton>
+            )}
             <Typography variant="caption" color="text.secondary">
               Click a filename to load. Prefer{" "}
               <code>*.with-uniqueness.zip</code> when present (skips recompute).
@@ -386,6 +427,10 @@ export default function Saves(props: Props) {
             {saveItems?.map((item, index) => {
               const saveId = String(item.id ?? index);
               const loadSave = async () => {
+                if (String(batchId) === "8" && item.filename === "lab_casestudy3.fixture.zip") {
+                  await loadLocalCase();
+                  return;
+                }
                 setLoadingFilename(item.filename);
                 try {
                   // If this is a raw paper zip and a sibling with uniqueness
@@ -538,8 +583,8 @@ export default function Saves(props: Props) {
                   }
                 } catch (err) {
                   setLoadingFilename(null);
-                  dispatch(batchSlice.actions.setTrajectoryAnalysis(null));
-                  toast.error("Failed to load selected saved file.");
+                  const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+                  toast.error(`Failed to load selected saved file${status ? ` (HTTP ${status})` : ""}.${String(batchId) === "8" ? " Try Open local Case Study 3 (Phase B)." : ""}`);
                   console.error(err);
                 }
               };

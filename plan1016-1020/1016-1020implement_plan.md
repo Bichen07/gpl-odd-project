@@ -2,17 +2,19 @@
 
 ## 1. Purpose, authority, and current baseline
 
-This document converts the 27 requirements in [1016-1020meeting.md](1016-1020meeting.md) into implementation work. It is intentionally more detailed than the phase-gate strategy in [1016-1020meeting_plan.md](1016-1020meeting_plan.md): it specifies the data contracts, Dashboard behaviour, LLM context, file-level changes, alternative designs, test evidence, and expected outcome for each work package.
+This is the single delivery plan for the 27 requirements in [the meeting record](1016-1020meeting.md). It incorporates the feasibility audit, research decisions, and phase gates from the [historical meeting plan](1016-1020meeting_plan.md). The meeting record remains the requirement authority.
 
-The meeting record is the requirement authority. The phase plan is the delivery/gate authority. This document does not authorize implementation past a manual phase gate.
+**Current position (2026-11-09)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) passed original Replayer verification with a local saved-analysis fixture and was accepted by the user. Phase C is next. Follow §1.3 for sequence and §16 for acceptance. The technical section numbers are stable reference IDs.
+
+**Analyst workflow** · Explore trials in Heatmap, Parameter Space, and Projection Space (existing) → inspect actor actions and capability limits in Replayer (A/B) → ask evidence-grounded questions (C) → approve bounded actions (D) → compare scenario families in native and explicitly aligned spaces (E) → evaluate the full workflow and add voice (F). Archived motion supports deterministic replay today. Stronger perception and avoidability findings require run-bound evidence, as described in §5.
 
 ### 1.1 Verified baseline
 
 | Area | Current reality | Consequence for this plan |
 | --- | --- | --- |
 | Behaviour pipeline | `action.yaml`, context, trajectories, conflict windows, BEV artifacts, and a cluster/trial caption already exist. | Reuse them; do not replace them with an image-only model. |
-| Replayer | A timestamped/global caption exists; actor-local labels do not. | Build annotations as a new evidence artifact, then render them on the existing Replayer. |
-| Collision/capability work | Phase A (`7909da0`) implements conservative event persistence, `capability.yaml`, a capability endpoint, and synthetic tests. | Complete the database round trip before relying on a recorded collision event in a UI/LLM answer. |
+| Replayer | The global caption and actor-local annotation code coexist. Batch 8 has 15 generated medoid packs with hashes. | Accept against the original saved-analysis Replayer. The standalone archive is a separate verification surface. |
+| Collision/capability work | Phase A (`29098fa`) is accepted for the local case with derived collision and explicit unknowns. | A3 telemetry and production canonical persistence are separate future work. The unrelated remote Trial is excluded. |
 | Dashboard state | Redux describes current visual interaction, but no stable AI-facing semantic contract exists. | Build `analysis_state/v1`; do not let a VLM infer hidden state from pixels. |
 | LLM | Existing ODD chat retrieves a closed artifact set; Luna is the default provider. | Preserve bounded retrieval, add structured scope routing before adding agents. |
 | Agent | No typed policy/approval/audit framework exists. | Add typed, server-controlled tools only after semantic state is stable. |
@@ -201,7 +203,7 @@ The R numbers preserve meeting traceability; they are **not** implementation ord
 
 | Execution order | Reclassified work package | Requirements grouped together | Why it must happen at this point | Manual gate |
 | --- | --- | --- | --- | --- |
-| **1. Phase A — trustworthy single-case evidence** | Collision event, perception/capability provenance, deterministic engineering analysis | **R05–R10, R24** | Replayer, Q&A, agent, and demo text need truthful collision time/status/capability evidence first. | Complete real Payload/PostgreSQL round trip; user approves Phase-A closeout. |
+| **1. Phase A — trustworthy single-case evidence** | Collision event, perception/capability provenance, deterministic engineering analysis | **R05–R10, R24** | Replayer, Q&A, agent, and demo text need truthful collision time/status/capability evidence first. | Local scope accepted. Canonical production persistence and A3 are deferred. |
 | **2. Phase B — evidence-first Replayer** | Behaviour vocabulary, actor-local explanation, qualitative/quantitative drill-down | **R01–R03, R24** | The UI needs structured actor/time evidence before LLM prose can be safely placed next to a vehicle. | User approves behaviour vocabulary, annotation wording, and visual density. |
 | **3. Phase C — semantic Dashboard and guided Q&A** | Machine-readable views, scope routing, bounded recursive interaction | **R13–R16, R20–R21** | The agent must first understand the current selection/filter/time/unit through facts rather than screenshots. | User approves scope categories, glossary, and suggestion behaviour. |
 | **4. Phase D — constrained agent operation** | Engineering assistance, registered tools, approval/audit policy | **R04, R11, R17–R18** | Tools need the Phase-C semantic state and evidence bundle; otherwise intent and authority cannot be checked. | User approves tool allow-list, confirmation rules, retention, cost/time caps. |
@@ -210,11 +212,11 @@ The R numbers preserve meeting traceability; they are **not** implementation ord
 
 ### 1.4 How to read and execute this document
 
-This is the actual **implementation order**, not a reading order. Complete one Phase, save its evidence, make its separate commit, and then stop for the listed user approval. Do not begin a later Phase early.
+Complete each phase's verification, record evidence, and stop for user acceptance. After acceptance, record the decision and make the separate phase commit before beginning the next phase (§16).
 
 #### Phase A — trustworthy single-case evidence (R05–R10, R24)
 
-**Begin Phase A by freezing its baseline and opening its closeout note.**
+**Accepted local scope.** Use the evidence and exclusions in [PhaseA.md](PhaseA.md). The following historical integration sequence applies only if production canonical persistence is reopened.
 
 - Confirm that the working tree's unrelated Dashboard `.env` and `ScrollWorkspace.tsx` changes remain outside the work.
 - Re-read the Phase-A evidence/status policy. Record the exact simulator, Payload, Analyzer, database, and source-config versions that will be tested.
@@ -226,12 +228,12 @@ This is the actual **implementation order**, not a reading order. Complete one P
 4. When `capability.yaml` is written, PATCH its path and SHA-256 into `Trials.analysisArtifacts`; record batch/scenario-archetype metadata or an explicit unavailable value.
 5. Inspect the generated card. Missing perception, response, brake/lateral, grade, friction, lane, or right-of-way data must remain `unavailable`; the real incomplete trial must yield `insufficient_data`.
 - **Required evidence:** passing `pnpm run test:int`, real trial/event/observation database records, card path/hash, Analyzer card, and closeout note.
-- **Stop:** user reviews and approves the Phase-A closeout. Nothing in Phase B starts before this gate.
+- **Current decision:** the local Phase A gate was approved. The production sequence above is optional future work and does not gate B.
 
 #### Phase B — evidence-first Replayer (R01–R03, R24)
 
 1. Define and approve the `action-annotations/v1` controlled vocabulary, schema, evidence reference rules, and no-evidence/no-label rule.
-2. Extend the Analyzer (`labeller.py` -> `dataset_builder.py`) to write `action_annotations.yaml` from trajectory/context/conflict evidence, and add a read-only annotation endpoint.
+2. Adapt the existing rule-based `action.yaml` to `action_annotations.yaml` in the Analyzer. Index generated files in run manifests. Expose read-only evidence retrieval for the selected medoid.
 3. Add Replayer overlay rendering for annotations active at the scrubbed timestamp; map each annotation actor ID to the existing rendered actor position.
 4. Add the Evidence Drawer with timestamp range, units, raw values, source links, causal-relation status, and capability badge. Retain the current global caption as a summary, not as the actor-label source.
 5. Test actor/time matching, missing causal evidence, label placement, scrubbing updates, and no legal/certification text.
@@ -351,6 +353,15 @@ This is both more reproducible and safer than asking a VLM to infer driving beha
 
 ### 3.1 `action_annotations.yaml` — proposed schema
 
+The implementation uses the versioned DTO in `action_annotation_schema.py` and
+`action_annotations.py`. The YAML below describes the intended semantic fields.
+Use the executable DTO and generated YAML to check wire-level names. The Dashboard
+reads a selected medoid through the same-origin `/api/replayer-evidence` route,
+scoped by batch, ego, run, cluster, and trial. The Analyzer route remains available
+for artifact inspection. An optional capability or visibility link requires
+matching case evidence. Legacy nested artifacts additionally require matching
+trajectory hashes.
+
 The Analyzer writes this beside `action.yaml` for each processed trial. It is the only source for actor-local Replayer labels.
 
 ```yaml
@@ -460,10 +471,10 @@ The prompt explicitly prohibits legal/certification claims, requires unit/status
 
 1. Add an annotation DTO/validator in `app/analyzer/src/action_annotation_schema.py` **new**.
 2. Extend `app/analyzer/src/labeller.py` and its context/action helpers to emit controlled-vocabulary event intervals from already available acceleration, yaw/lane-change, relative-distance/angle, TTC, and conflict-window data.
-3. Modify `app/analyzer/src/dataset_builder.py` to write `processed/action_annotations.yaml` after `action.yaml`; add the artifact path/hash to the run manifest.
-4. Extend `app/analyzer/src/description.py` only to cite annotations in an overall caption. It must not manufacture annotation records from prose.
-5. Add a registered read-only route in `app/analyzer/src/controller.py`, for example `GET /trajectory_analysis/action-annotations/...`, accepting IDs/time range rather than a filesystem path.
-6. Add a typed client and `ActionAnnotations.tsx` near `app/dashboard/src/app/batch/[id]/_tabs/explore/components/dock/panels/Replayer/index.tsx`.
+3. Write `processed/action_annotations.yaml` in `dataset_builder.py` and index its path/hash in the run manifest. Backfill existing medoids with `scripts/build_phase_b_annotations.py`.
+4. Keep the existing `description.py`/caption pipeline as a separate summary. The annotation evidence dialog links the deterministic action source directly.
+5. Serve the Analyzer artifact at `GET /trajectory_analysis/action-annotations/...`. The same-origin Dashboard `/api/replayer-evidence` route requires batch, ego, run, cluster, and trial IDs. The client filters action intervals using the playhead.
+6. Integrate the typed annotation response in the existing `Replayer/index.tsx` so loading a saved cluster does not require opening a separate page.
 7. At every Replayer frame, map actor ID to current rendered coordinates, select annotations whose interval includes time, and place short labels using collision/viewport-aware offsets. Keep the existing upper-right cluster caption as the larger-window summary.
 8. On hover/click, open an Evidence Drawer: actor/role, interval, measurement table, causal relation status, artifact links, and capability-card status. Do not keep every number permanently on the canvas.
 
@@ -482,6 +493,102 @@ The prompt explicitly prohibits legal/certification claims, requires unit/status
 ```
 
 Labels are always concise; a label appears only while it applies. If the label overlaps an actor, the layout engine tries a bounded set of offsets and leader lines; if no readable placement is possible, it uses a selected-actor side card rather than attaching misleading text to the wrong vehicle.
+
+### 4.3.1 Actor cards and migration from the medoid narrative
+
+**Shipped presentation contract.** A card shows actor name, the action and its
+source interval, and at most one compact measurement line for the action.
+Conflict or contact events appear as a separate timestamped line with their own
+metrics. The short recent-event display window (1.8 s) and ended-action transition
+(0.65 s) are presentation settings. Neither changes the source timestamp or
+implies that a point event lasted across the display window. Actor cards dock in
+screen space, reserve the controls row, and use muted leader lines. Viewers can
+choose Auto, Left, or Right and can hide the cards. The old cluster caption is
+available on demand.
+
+**Why a schema migration is required.** The existing `medoid_trial.yaml`
+`decision_timeline` has Ego-centric timestamped prose and free-text `why`.
+One sentence may mix Ego behaviour, another actor's relative pose, and an
+inferred motive. String splitting cannot establish who performed an action or
+what caused it. For example, “CuttingIn ahead of Ego” describes a relative
+position, while “brief pause in acceleration” describes Ego's motion. A temporal
+relationship alone cannot support a causal claim. Keep source-labelled measures
+separate when they use different methods, such as centre distance, boundary
+clearance, and TTC.
+
+| Stage | Data contract and compatibility gate |
+| --- | --- |
+| 1. Current / Phase B | Keep `processed/action_annotations.yaml` as the deterministic actor/time/measurement source. Use existing `medoid_trial.yaml` as an optional legacy caption and keep saved ZIP and Payload formats intact. The card UI works with legacy archives after deterministic backfill. |
+| 2. Structured narrative / Phase C follow-up | Add an optional `output/actor_narrative.yaml` with schema `actor-narrative/v1`: trial ID, time origin, annotation hash, and entries keyed by actor track ID and annotation ID. Each entry may supply one short behaviour sentence, related actor ID and relationship, evidence references, and an optional separately labelled hypothesis. Derive all numbers and interval bounds from referenced records. Reject unknown IDs, mismatched clocks/hashes, unsupported causal wording, and excessive text. |
+| 3. Dual-read and dual-write | Adapt the medoid writer in `split_analysis.py` and the relevant pipeline entry points. Keep producing the legacy file while consumers migrate: cluster cards/summary, pair contrasts, ODD chat/briefing, report and status routes, medoid result panels, and Replayer caption. A missing/invalid narrative falls back to deterministic cards, and legacy readers retain the existing file. Backfill by re-analysis or validated evidence matching, with ambiguous prose left in the legacy view. |
+| 4. Cutover | Run old-save and new-save fixtures and compare medoid, pair, summary, report, and Q&A outputs. Include missing narrative, actor mismatch, clock mismatch, unavailable causal evidence, and a single event involving two vehicles. Switch readers only after equivalent coverage and user review. Stop writing the legacy artifact only when all readers have migrated and rollback remains available. Existing archives stay readable. |
+
+**Card example.** “Ego · Accelerating, 2.4–6.9 s” followed by a speed change
+and acceleration drawn from that interval. A second car can show “CuttingIn ·
+Near miss at 9.70 s” with method-labelled distance/TTC. Optional context can
+describe the observed gap or position. Explanations of motive require separately
+identified evidence or an explicit hypothesis in the details.
+
+### 4.3.2 Medoid pipeline audit and artifact retention
+
+**Verified case.** The selected local C0 pack is
+`results/batch8/3_cluster_s=0.8032/cluster0`. Its `raw/cluster.json`
+identifies medoid `8026`, source batch `9`, source trial index `2070`, and
+`collided: false`. The folder's Batch 8 label is separate from source identity.
+The pack has 211 frames over 20.96 s and 20 indexed BEV snapshots. The existing
+medoid YAML declares the Payload observation clip clock and includes model token
+metadata. Preserve the exact source and clock on migration.
+
+**Current data flow.**
+
+1. `dataset_builder.py` runs `label_trajectory` and writes `action.yaml`.
+   `build_action_annotations` projects selected actions into the Replayer DTO.
+   The builder also passes `action.yaml` into the Tier 2 BEV renderer, writes
+   the structured snapshot table, and renders the selected timeline with
+   trajectory and map context into `context_medoid.md`. It writes
+   `context_cluster.md` separately for cluster-level work.
+2. The Dashboard Medoid Analysis run route invokes the split pipeline.
+   `split_analysis.py` composes `medoid_trial_prompt.txt` and the shared
+   glossary with `action_log_from_description` and selected BEV images.
+   Text fallback order is `context_medoid.md` → legacy `context.md` →
+   `description.txt` → compact `action.yaml`. Snapshot image selection can
+   be capped or overridden. `action_annotations.yaml` is not currently
+   a direct prompt input.
+3. Separately, `cluster_aggregates.extract_conflict_pack` reads
+   `llm_snapshots.json` and `action.yaml`, using medoid identity/outcome from
+   `cluster.json` and clip metadata as available. The split pipeline injects
+   conflict metrics, trial ID, outcome, and clock metadata into the result and
+   writes `output/medoid_trial.yaml`; model text remains model output.
+
+| Artifact | Keep, change, or retire |
+| --- | --- |
+| `raw/trajectory.csv`, `raw/cluster.json`, map/clock metadata | Keep as reproducible inputs and identity. Store coordinate frame, clip origin/offset and relevant file hashes in the evidence bundle. |
+| `processed/action.yaml` | Keep as the richer rule-derived event source. BEV selection, context generation, conflict/brake extraction, and downstream annotations depend on it. If IDs are added, version the change and keep older readers compatible. |
+| `processed/snapshots/llm_snapshots.json` + BEV images | Keep. Use typed snapshot IDs with actor/related-actor, timestamp, metric method, value/unit, and image reference. Keep spatial/temporal evidence and image links available even if the prompt uses fewer images. |
+| `processed/context_medoid.md` | Keep the current generated prompt/debug view during migration. Move needed measurements, relationships, and snapshot links into the structured medoid evidence builder. Then render Markdown on demand or keep it as a human-readable export. Stop automatic writing only after prompt, preview, conversation, and rebuild readers pass without the Markdown file. |
+| `processed/action_annotations.yaml` | Keep as the compact, regenerable Replayer projection. Add stable evidence references, actor/related-actor IDs, clock, and source hashes when expanding the schema. Keep v1 readers/fallbacks during rollout. This projection omits full road/lane/action attributes, dense relative geometry, snapshot evidence, and trial-level summary. |
+| `output/medoid_trial.yaml` | Keep existing files and the current writer through dual-read. Preserve trial-level outcome, interaction resolutions, timeline, conflict metrics, uncertainty, and model metadata in the new product or its compatibility view. Stop writing legacy files for new runs after cutover. Retain existing files for history, reproducibility, and rollback. |
+
+**Integration target.** Build a shared typed medoid evidence bundle from the
+existing evidence sources. Prefer an in-memory bundle first, with optional
+materialization for audit. Use it to render the Markdown view and supply the
+new medoid prompt. Keep `actor_narrative.yaml` as the optional semantic layer
+referencing deterministic records. Preserve Medoid Analysis as the workflow
+for reviewing one representative case, with actor cards and trial summary
+as its presentation. Retiring a filename is separate from retiring the
+analysis workflow.
+
+**Cutover checks.** Migrate `cluster_cards.py`, pair and summary prerequisites
+in `split_analysis.py`, trial discovery/context in `conversation_trials.py`,
+`odd_chat.py` and `odd_briefing.py`, Dashboard analyze/run/status/report
+routes, and the Medoid/ResultCard and Replayer caption readers. Validate
+legacy-only, dual, and new-only packs. Test the C0 near miss, a collision, a
+clock/actor mismatch, and missing annotations or narrative. At 9.70 s C0's
+snapshot table reports 4.45 m centre distance, while its context reports 1.4 m
+boundary clearance. The annotation TTC (2.25 s) differs from the legacy
+medoid pack's aggregate TTC (2.44 s). Preserve sample/window and method
+identity and present each value under its own label. Keep all legacy
+outputs until these comparisons, downstream prerequisites, and rollback pass.
 
 ### 4.4 Expected outcome and acceptance evidence
 
@@ -821,7 +928,7 @@ ASAM OpenODD supports a machine-readable operational-domain representation and m
 
 ## 13. Delivery order and gates
 
-1. **Phase A closeout:** obtain real database round-trip evidence; store card path/hash; preserve unavailable fields. User approval required.
+1. **Phase A:** local scope accepted. Apply the canonical integration checklist only when production capture resumes.
 2. **Phase B:** action annotations and evidence-first Replayer. User approves vocabulary/visual density.
 3. **Phase C:** semantic state, glossary, scope router, and non-executing Q&A suggestions. User approves scope wording.
 4. **Phase D:** typed tools, approval, bounded jobs, audit. User approves allow-list, retention, and cost/time limits.
@@ -829,6 +936,25 @@ ASAM OpenODD supports a machine-readable operational-domain representation and m
 6. **Phase F:** formal evaluation, background registry, demos, then voice. User approves evaluation thresholds, budget, consent/proxy protocol, and voice enablement.
 
 ## 14. References and implementation decisions
+
+### 14.1 Decisions retained from the meeting plan
+
+| Area | Delivery requirement |
+| --- | --- |
+| Capability validation | Keep synthetic brake-limit disagreement and missing-data cases. Validate source and units. A production event round trip belongs to future canonical capture, while the accepted archive retains its derived contact and unavailable perception. |
+| Human control | Scope suggestions to the current analysis. Evaluate acceptance, rejection, edits, interruption burden, cancellation, task time, corrections, confidence, and whether reviewers can reproduce the evidence trail. |
+| Provider evaluation | Preserve Luna's existing code default and Gemini's role as a comparison/fallback. Compare both using identical evidence, validate scope/citations and schema, and record token usage, latency, fallback reason, and cost. Use server-side configuration, per-request and daily budgets, and an audit log free of secrets. Historical estimates in the meeting plan are planning snapshots. Recheck provider rates and capabilities before Phase F evaluation or budget approval. |
+| ODD evidence | Compare holdout archetypes, surface actor-count and coordinate/feature mismatch, and report the limits of each alignment. Keep native boundaries separate from the cross-scenario view. |
+
+Additional research retained from the meeting plan includes the
+[Mixed-Initiative Visual Analytics review](https://doi.org/10.1111/cgf.70434),
+[conversational visual analytics systematic review](https://doi.org/10.1109/ACCESS.2025.3638950),
+[NIST AI RMF](https://doi.org/10.6028/NIST.AI.100-1), and
+[online ODD identification](https://doi.org/10.1109/IV55156.2024.10588716).
+Use [Tableau Pulse](https://help.tableau.com/current/online/en-us/pulse_ask_discover_qa.htm),
+[Looker](https://docs.cloud.google.com/looker/docs/conversational-analytics-overview),
+and [Power BI](https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-reports-overview)
+as design references for scoped questions, inspectable evidence, and progressive disclosure.
 
 [^shen]: L. Shen et al., [Towards Natural Language Interfaces for Data Visualization: A Survey](https://doi.org/10.1109/TVCG.2022.3148007), *IEEE TVCG*, 2023. Basis for separating intent, data transformation, visual mapping, interaction, dialogue, and presentation.
 
@@ -874,6 +1000,11 @@ This protocol is mandatory for every implementation Phase. It makes the phase re
 7. Stop implementation. Do not begin the next Phase's task implementation until the user explicitly accepts the current record. After acceptance, record the decision/date, make the separate Phase commit, mark the record `complete`, then change the next Phase record from `planned` to `in_progress`.
 
 ### 16.2 Required content of every `Phase*.md`
+
+Use the summary-first layout in [PhaseTemplate.md](PhaseTemplate.md). Put status,
+delivered results, actual verification, and one to three user checks at the top.
+Group the required technical details below in an appendix and link to long evidence.
+The items in this table are content requirements and can share a heading.
 
 | Required section | Why the user needs it |
 | --- | --- |
