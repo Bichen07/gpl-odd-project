@@ -2,6 +2,7 @@ export type AnalysisState = {
   version: "analysis_state/v1";
   batchId: string;
   run: string;
+  egoName: string;
   selection: { trialIds: string[]; total: number };
   filter: { matchingTrialCount: number | null };
   replayer: { mode: "time" | "s"; seconds: number | null; paused: boolean };
@@ -9,11 +10,14 @@ export type AnalysisState = {
   view?: { grouping: "interaction-cluster" | "pass/fail"; metricId: number | null; fullHeatmap: boolean };
 };
 
+export const isResultEgo = (value: unknown): value is string =>
+  typeof value === "string" && /^[\w-]{1,64}$/.test(value);
+
 const MAX_TRIAL_IDS = 32;
 const isId = (value: unknown): value is string => typeof value === "string" && /^\d{1,16}$/.test(value);
 
 export function buildAnalysisState(input: {
-  batchId: string; run: string; trialIds: string[]; filteredCount: number;
+  batchId: string; run: string; egoName?: string; trialIds: string[]; filteredCount: number;
   mode: "time" | "s"; seconds: number | null; paused: boolean;
   actor?: AnalysisState["actor"];
   view?: AnalysisState["view"];
@@ -23,6 +27,7 @@ export function buildAnalysisState(input: {
     version: "analysis_state/v1",
     batchId: input.batchId,
     run: input.run,
+    egoName: input.egoName ?? "ITRI",
     selection: { trialIds: ids.slice(0, MAX_TRIAL_IDS), total: ids.length },
     filter: { matchingTrialCount: input.filteredCount || null },
     replayer: {
@@ -39,9 +44,10 @@ export function buildAnalysisState(input: {
   };
 }
 
-export function validateAnalysisState(value: unknown, batchId: string, run: string): AnalysisState {
+export function validateAnalysisState(value: unknown, batchId: string, run: string, egoName = "ITRI"): AnalysisState {
   const state = value as Partial<AnalysisState> | null;
-  if (!state || state.version !== "analysis_state/v1" || state.batchId !== batchId || state.run !== run) {
+  if (!state || state.version !== "analysis_state/v1" || state.batchId !== batchId || state.run !== run ||
+      !isResultEgo(egoName) || (state.egoName === undefined ? "ITRI" : state.egoName) !== egoName) {
     throw new Error("Dashboard context belongs to a different batch or run.");
   }
   const { selection, filter, replayer } = state;
@@ -63,7 +69,7 @@ export function validateAnalysisState(value: unknown, batchId: string, run: stri
     throw new Error("Invalid Dashboard context.");
   }
   const canonical = buildAnalysisState({
-    batchId, run, trialIds: selection.trialIds, filteredCount: filter.matchingTrialCount ?? 0,
+    batchId, run, egoName, trialIds: selection.trialIds, filteredCount: filter.matchingTrialCount ?? 0,
     mode: replayer.mode, seconds: replayer.seconds, paused: replayer.paused,
     actor: state.actor,
     view: state.view,

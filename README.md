@@ -212,6 +212,23 @@ You should see something like:
 
 For Phase B, follow the [Batch 8 Replayer quick check](#phase-b--batch-8-replayer-quick-check) after the server is ready.
 
+**Phase D lab-only approvals**
+
+Start the Dashboard from your SSH terminal with an ephemeral approval secret. Use the same laptop port forward above.
+
+```bash
+cd app/dashboard
+GPL_REPLAYER_APPROVAL_ENABLED=1 \
+GPL_REPLAYER_APPROVAL_SECRET="$(openssl rand -hex 32)" \
+bun run dev --hostname 127.0.0.1
+```
+
+In the archived demo, select just the C0 medoid and pause in **Time** mode. In floating **Conversation**, ask `Jump to 9.70 s` with scope **Auto**, then choose **Review jump → Confirm jump**. The confirmation applies one Replayer seek and costs zero model calls. See [Phase D verification](plan1016-1020/PhaseD.md).
+
+For a local evidence download, select one to eight trials and ask `Export evidence report` in **Auto**. Choose **Review evidence report → Confirm download**. At least one trial needs indexed evidence. The browser downloads Markdown, and the lab server keeps the approval audit under `results/.agent-audit/evidence-report/`.
+
+For a collision-window analysis, select one indexed trial and ask `Analyze collision window at 9.70 s` for an exact event marker, such as the C0 medoid's near miss. Choose **Review collision-window analysis → Confirm analysis**. The answer lists each actor's annotated and unknown time within two seconds of the marker on each side. The initiating browser can retrieve the result while the seven-day local record remains available.
+
 
 #### Option B — Production mode
 
@@ -245,10 +262,10 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser. This is
    With all three Batch 8 analysis folders present, expect `Phase-B annotations written: 15`. The script uses existing `action.yaml` files under `results/batch8/` and updates the run manifests. The Replayer reads these local files through the Dashboard, so this check works without a separate Analyzer server, simulation run, or LLM key. The saved-analysis picker still uses the configured Payload service.
 
 2. Start the Dashboard using **Option A** above. Open [Batch 8](http://localhost:3000/batch/8), using the port printed by Bun if it picked another one.
-3. In **Saves**, click **Open local Case Study 3 (Phase B)**. This loads the archived analysis and motion ZIPs from `data/paper_casestudies/case3/` and selects `3_cluster_s=0.8032` in the original Dashboard. Then select **Clustering → Medoid → C0: Pass First Safe**. If you use a Payload save instead, select that same clustering manually.
+3. In **Saves**, click **Case Study 3 · Archived demo**. It loads the read-only archive and selects `3_cluster_s=0.8032`. Then select **Clustering → Medoid → C0: Pass First Safe**.
 4. In **Replayer**, hover over the timeline dots and select **9.70 s**. The vehicle cards identify each visible medoid vehicle and show its current annotated behaviour. Click CuttingIn’s card to inspect its evidence. **Vehicle cards** toggles the overlays, and **Cluster summary** restores the original text box. Scroll over the canvas to zoom.
 
-The local button reads the existing ZIP format into the same Dashboard state as a Payload save. The old temporary `lab_casestudy3.fixture.zip` entry uses this same local loader. Regular Payload saves load as before and gain cards when their selected medoid matches the local evidence. If cards are absent, check the selected clustering and generated annotations. See [Phase B verification](plan1016-1020/PhaseB.md) for the current status.
+**Payload saves** lists uploaded files separately. Open the original filename. The picker uses a matching uniqueness cache when available and retries the original if it cannot read that cache. **Show cached copies** exposes the individual cache files. The archived demo row replaces the former `lab_casestudy3.fixture.zip` shortcut. Use the archived demo for the fixed C0 replay walkthrough. See [Phase B verification](plan1016-1020/PhaseB.md).
 
 ---
 
@@ -377,6 +394,9 @@ python3 app/analyzer/src/dataset_builder.py --batch-id 2 --k 4
 
 # Pin silhouette when several k=4 results exist:
 python3 app/analyzer/src/dataset_builder.py --batch-id 2 --k 4 --silhouette 0.6945
+
+# Keep a separate local run if the rounded silhouette folder is already occupied
+python3 app/analyzer/src/dataset_builder.py --batch-id 2 --k 4 --output-variant experiment-b
 
 # REBUILD BEV/labels only (existing folder; map still auto-checked):
 python3 app/analyzer/src/dataset_builder.py --batch-id 2 --from-run results/batch2/4_cluster

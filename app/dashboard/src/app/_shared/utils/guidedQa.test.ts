@@ -25,3 +25,11 @@ test("analysis proposals return bounded text without an executable action", () =
   assert.ok(response.suggestions.length <= 3);
   assert.equal("tool" in response, false);
 });
+
+test("job, export and filter commands remain local previews even under a scope override", () => {
+  for (const question of ["Run a simulation for this trial", "Export a report", "Apply a filter", "請匯出報告"]) {
+    const scope = classifyGuidedQuestion(question, "data_grounded");
+    assert.equal(scope, "analysis_request");
+    assert.match(explainGuidedScope(scope, question)?.answer ?? "", /separate approval/);
+  }
+});

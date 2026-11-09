@@ -6,6 +6,7 @@
  */
 import fs from "fs";
 import path from "path";
+import { isResultEgo } from "@/app/_shared/utils/analysisState";
 
 export function resultsBatchDirName(
   batchId: string | number,
@@ -24,6 +25,18 @@ export function resultsBatchDir(
   egoName?: string | null,
 ): string {
   return path.join(projectRoot, "results", resultsBatchDirName(batchId, egoName));
+}
+
+/** Resolve a registered result run without crossing into another Ego or following a run alias. */
+export function readResultRunDirectory(results: string, batchId: string, egoName: string, run: string): string | null {
+  if (!/^\d+$/.test(batchId) || !isResultEgo(egoName) ||
+      !/^[\w=.+-]+$/.test(run) || run === "." || run === "..") return null;
+  try {
+    const candidate = path.join(fs.realpathSync(results), resultsBatchDirName(batchId, egoName), run);
+    return fs.realpathSync(candidate) === candidate && fs.statSync(candidate).isDirectory() ? candidate : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Prefer ego-specific dir; fall back to plain batch{id} if missing. */

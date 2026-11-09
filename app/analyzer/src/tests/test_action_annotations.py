@@ -1,9 +1,42 @@
 from __future__ import annotations
 
+from hashlib import sha256
+
 import pytest
 
 from action_annotation_schema import validate_action_annotations
-from action_annotations import build_action_annotations
+from action_annotations import build_action_annotations, index_run_annotations, save_action_annotations
+from cluster_paths import atomic_text_output
+
+
+def test_index_only_matching_valid_annotation_files(tmp_path):
+    relative = "cluster0/processed/action_annotations.yaml"
+    target = tmp_path / relative
+    cluster = {"label": "0", "trial_id": "42"}
+    manifest = {"clusters": [cluster]}
+    save_action_annotations(build_action_annotations({}, trial_id="42"), target)
+    index_run_annotations(tmp_path, manifest)
+    assert cluster["action_annotations"] == {
+        "path": relative, "sha256": sha256(target.read_bytes()).hexdigest(),
+    }
+    save_action_annotations(build_action_annotations({}, trial_id="43"), target)
+    index_run_annotations(tmp_path, manifest)
+    assert "action_annotations" not in cluster
+    target.write_text("null", encoding="utf-8")
+    index_run_annotations(tmp_path, manifest)
+    assert "action_annotations" not in cluster
+
+
+def test_atomic_output_preserves_previous_file_on_failure(tmp_path):
+    target = tmp_path / "manifest.json"
+    target.write_text("previous", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        with atomic_text_output(target) as output:
+            output.write("partial")
+            assert target.read_text(encoding="utf-8") == "previous"
+            raise RuntimeError("serialization failed")
+    assert target.read_text(encoding="utf-8") == "previous"
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_conflict_marker_links_to_known_actor_and_has_units():

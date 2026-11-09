@@ -35,9 +35,15 @@ export function clusteringMatchesSavedResult(
   manifestMedoids: Record<string, string>,
   savedTask?: ClusteringTask | null,
   requestTask?: ClusteringTask | null,
+  savedTrialLabels?: Record<string, string> | null,
 ): boolean {
   if (!clusteringMatchesManifestMedoids(result, manifestMedoids)) {
     return false;
+  }
+  if (savedTrialLabels != null) {
+    const assignments = Object.entries(result.data ?? {});
+    if (assignments.length !== Object.keys(savedTrialLabels).length ||
+        !assignments.every(([id, row]) => row && savedTrialLabels[id] === String(row.label))) return false;
   }
 
   const candidate = result.task ?? requestTask ?? null;

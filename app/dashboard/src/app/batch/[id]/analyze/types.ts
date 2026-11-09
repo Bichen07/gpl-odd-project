@@ -153,6 +153,13 @@ export type ReportData = {
 };
 
 export type ChatTurn = {
+  guidedAnswer?: import("@/app/_shared/utils/guidedQa").GuidedAnswer;
+  proposal?: import("@/app/api/odd-chat/agentPreview").AnalysisPreview;
+  audit?: import("@/app/api/odd-chat/agentPreview").PreviewAudit;
+  collisionWindowTarget?: import("@/app/api/odd-chat/collisionWindow").CollisionWindowTarget;
+  evidenceReportTarget?: import("@/app/api/odd-chat/evidenceReport").EvidenceReportTarget;
+  navigationTarget?: import("@/app/api/odd-chat/agentPreview").NavigationTarget;
+  context?: import("@/app/_shared/utils/analysisState").AnalysisState;
   timestamp?: string;
   conversation_id?: string;
   question: string;

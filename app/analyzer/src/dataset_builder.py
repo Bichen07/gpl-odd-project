@@ -29,7 +29,9 @@ import re
 import shutil
 import sys
 import zipfile
+from contextlib import ExitStack
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 import numpy as np
@@ -41,6 +43,7 @@ import requests
 # Add analyzer src to path for flat-module imports
 from repo_paths import ANALYZER_SRC, REPO_ROOT, RESULTS_DIR
 from cluster_paths import (
+    atomic_text_output,
     ensure_layout,
     highlight_subdir,
     migrate_flat_to_nested,
@@ -60,6 +63,7 @@ from renderer import XodrParser
 from csv_roadid_loader import csv_exists, get_csv_road_data
 from sim_labeller import assign_agent_road_id, build_meta_yaml, build_trajectory_csv
 from agent_labels import display_agent_name
+from run_identity import RunDestinationError, lock_run_destination, run_destination, verify_run_destination
 
 # Project root
 PROJECT_ROOT = REPO_ROOT
@@ -757,6 +761,11 @@ def load_from_reference_run(
             "trial_index": int(c["trial_index"]),
             "size": int(c.get("size", 1)),
         })
+    try:
+        verify_run_destination(run_dir, batch_id=manifest.get("batch_id"), clustering=result_data, medoids=medoids)
+    except RunDestinationError as exc:
+        print(f"❌ ERROR: Cannot use reference run: {exc}")
+        return None
     silhouette = _parse_silhouette_from_dirname(run_dir.name)
     if silhouette is None:
         sv = (result_data.get("scores") or {}).get("silhouetteScore")
@@ -2018,7 +2027,8 @@ def process_medoid(
             },
         )
         save_capability_card(capability_card, capability_yaml_path)
-        if isinstance(trial_info, dict):
+        is_variant = run_dir.resolve().is_relative_to((RESULTS_DIR / "variants").resolve())
+        if isinstance(trial_info, dict) and not is_variant:
             # A Payload-backed medoid is the only canonical Trial card.  Manual
             # CSV rebuilds retain their local artifact but never overwrite a
             # Trial's singular canonical-card reference.
@@ -2037,6 +2047,8 @@ def process_medoid(
                     artifact_metadata["capabilityCardSha256"],
                 )
             )
+        elif is_variant:
+            print("  ℹ️  Local-only capability card: isolated output variant.")
         else:
             print(
                 "  ℹ️  Local-only capability card: no Payload-backed trial metadata; "
@@ -2612,6 +2624,11 @@ def process_auxiliary_trials(
 
 
 def main():
+    with ExitStack() as resources:
+        build_dataset(resources)
+
+
+def build_dataset(resources: ExitStack):
     parser = argparse.ArgumentParser(
         description="Build LLM dataset from medoid trials"
     )
@@ -2720,6 +2737,10 @@ def main():
     parser.add_argument(
         "--run-id",
         help="Optional run ID (default: auto-generated timestamp)",
+    )
+    parser.add_argument(
+        "--output-variant",
+        help="Keep a separate CLI run under results/variants/<batch>/<variant>/.",
     )
     parser.add_argument(
         "--xodr",
@@ -3077,6 +3098,7 @@ def main():
 
     # --- Step 1: Load clustering data ---
     ref_silhouette: Optional[float] = None
+    ref_path: Optional[Path] = None
     if args.from_run:
         ref_path = resolve_from_run_path(
             args.from_run,
@@ -3307,7 +3329,14 @@ def main():
     cluster_dirname = f"{n_clusters}_cluster"
     if silhouette is not None:
         cluster_dirname += f"_s={silhouette:.4f}"
-    run_dir = RESULTS_DIR / batch_label / cluster_dirname
+    try:
+        run_dir = run_destination(
+            RESULTS_DIR, batch_label, cluster_dirname, variant=args.output_variant, reference=ref_path,
+        )
+        resources.enter_context(lock_run_destination(run_dir))
+        verify_run_destination(run_dir, batch_id=batch_id_out, clustering=result_data, medoids=medoids)
+    except RunDestinationError as exc:
+        parser.error(f"{exc} Use --output-variant NAME to build a separate copy.")
     run_dir.mkdir(parents=True, exist_ok=True)
     print(f"📁 Output dir: {run_dir.relative_to(RESULTS_DIR.parent)}")
 
@@ -3355,27 +3384,13 @@ def main():
         sys.exit(1)
 
     # --- Step 5: Save clustering result snapshot ---
-    clustering_dir = run_source_dir(run_dir, for_write=True) / "clustering"
-    clustering_dir.mkdir(exist_ok=True)
-
-    if is_payload_save or args.from_run:
-        # Write the selected result directly (no alldatasets file to copy)
-        if result_data is not None:
-            with (clustering_dir / "selectedClusteringResult.json").open("w") as f:
+    if result_data is not None:
+        clustering_snapshot = run_source_path(run_dir, "clustering", "selectedClusteringResult.json")
+        if not clustering_snapshot.is_file():
+            clustering_snapshot.parent.mkdir(parents=True, exist_ok=True)
+            with atomic_text_output(clustering_snapshot) as f:
                 json.dump(result_data, f, indent=2)
             print("✓ Saved clustering result snapshot")
-    else:
-        result_src = (
-            PROJECT_ROOT
-            / "alldatasets"
-            / dataset_name
-            / f"selectedClusteringResult_{n_clusters}Clusters.json"
-        )
-        if result_src.is_file():
-            shutil.copy(result_src, clustering_dir / "selectedClusteringResult.json")
-            print("✓ Copied clustering data")
-        else:
-            print(f"⚠️  Clustering result file not found: {result_src} (skipped)")
 
     # --- Collision flags ---
     # payload-save: collision KPI parsed from the saved analysis (per Payload trial).
@@ -3604,10 +3619,15 @@ def main():
         trajectory_projection_pairs=trajectory_projection_pairs_data or None,
         parameter_space_pairs=manifest_param_pairs,
     )
+    if result_data is not None:
+        manifest["clustering_snapshot"] = {
+            "path": clustering_snapshot.relative_to(run_dir).as_posix(),
+            "sha256": sha256(clustering_snapshot.read_bytes()).hexdigest(),
+        }
     from action_annotations import index_run_annotations
 
     index_run_annotations(run_dir, manifest)
-    with manifest_path.open("w") as f:
+    with atomic_text_output(manifest_path) as f:
         json.dump(manifest, f, indent=2)
 
     # --- Step 8: Rule-based clustering quality score (Phase D) ---

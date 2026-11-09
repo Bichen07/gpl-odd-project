@@ -1,3 +1,4 @@
+import { ANALYSIS_MODELS as MODELS } from "@/app/_shared/utils/analysisModels";
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
@@ -8,6 +9,7 @@ import {
 } from "@/app/_shared/utils/snapshotSelection";
 import { resolveClusterArtifact, resolveHighlightSubdir } from "@/app/api/_lib/clusterPaths";
 import { metaFromYamlPath } from "@/app/api/_lib/readYaml";
+import { ClusteringSnapshotError, readClusteringSnapshot } from "@/app/api/_lib/clusteringSnapshot";
 import {
   runArtifactPath,
   runSourceDir,
@@ -53,15 +55,7 @@ function readJsonSafe(p: string | null): Record<string, unknown> | null {
 
 // Keep this list to models that are currently served. gemini-2.0-flash was
 // retired by Google (404 "no longer available") and must not be offered.
-const MODELS = [
-  { id: "gpt-6-luna", provider: "OpenAI" },
-  { id: "gemini-2.5-flash", provider: "Google" },
-  { id: "gemini-2.5-pro", provider: "Google" },
-  { id: "gemini-2.5-flash-lite", provider: "Google" },
-  { id: "gpt-4o", provider: "OpenAI" },
-  { id: "gpt-4o-mini", provider: "OpenAI" },
-  { id: "gpt-4-turbo", provider: "OpenAI" },
-];
+
 
 // results/batch<id>/<k>_cluster_s=<sil>/ — exact match only (tiny float
 // tolerance for toFixed(4) rounding). Do NOT fall back to a different
@@ -264,6 +258,13 @@ export async function GET(req: NextRequest) {
     );
   }
   const runDir = path.join(batchDir, folder);
+
+  try {
+    readClusteringSnapshot(runDir);
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof ClusteringSnapshotError
+      ? error.message : "Could not read the run's clustering snapshot." }, { status: 409 });
+  }
 
   const clusters: Array<{
     cluster: number;

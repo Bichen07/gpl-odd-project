@@ -35,6 +35,7 @@ from .llm_factory import (
 from .paths import (
     PROMPT_TEMPLATES_DIR,
     REPO_ROOT,
+    read_clustering_snapshot,
     run_source_path,
 )
 
@@ -576,14 +577,8 @@ def _load_payload_context(batch_id: int) -> Tuple[
 
 
 def _assignments_from_run(run_dir: Path) -> Optional[Dict[str, Any]]:
-    p = run_source_path(run_dir, "clustering", "selectedClusteringResult.json")
-    if not p.is_file():
-        return None
-    try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-        return doc.get("data") or doc
-    except Exception:
-        return None
+    doc = read_clustering_snapshot(run_dir)
+    return (doc.get("data") or doc) if doc is not None else None
 
 
 def _trial_index_map_from_trials(trials: Dict[str, Any]) -> Dict[str, Tuple[int, int]]:

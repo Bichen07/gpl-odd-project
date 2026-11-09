@@ -24,6 +24,17 @@ test("rejects cross-run and cross-trial context", () => {
   assert.equal(buildAnalysisState({ ...input, trialIds: [] }).actor, null);
 });
 
+test("legacy state maps to ITRI and explicit Ego cannot cross namespaces", () => {
+  const state = buildAnalysisState(input);
+  const { egoName, ...legacy } = state;
+  assert.equal(egoName, "ITRI");
+  assert.deepEqual(validateAnalysisState(legacy, input.batchId, input.run), state);
+  assert.throws(() => validateAnalysisState(legacy, input.batchId, input.run, "ITRILatest"));
+  const latest = { ...state, egoName: "ITRILatest" };
+  assert.deepEqual(validateAnalysisState(latest, input.batchId, input.run, "ITRILatest"), latest);
+  assert.throws(() => validateAnalysisState(latest, input.batchId, input.run));
+});
+
 test("distance mode supplies no seconds and selection payload is bounded", () => {
   const state = buildAnalysisState({ ...input, mode: "s", trialIds: Array.from({ length: 40 }, (_, i) => String(i)) });
   assert.equal(state.replayer.seconds, null);

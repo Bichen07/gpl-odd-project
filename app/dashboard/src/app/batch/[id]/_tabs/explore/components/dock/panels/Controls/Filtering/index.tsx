@@ -59,6 +59,11 @@ export default function Filtering() {
   );
 
   // S2 — ODD boundary export (odd_boundary_export.json).
+  const [exportEgoChoice, setExportEgoChoice] = useState("");
+  const exportEgo = egos.includes(exportEgoChoice) ? exportEgoChoice : egos.includes("ITRI") ? "ITRI" : egos[0] ?? "";
+  const exportTree = useAppSelector((state) => state.batch.tree[exportEgo]);
+  const exportTreePoints = useAppSelector((state) => state.batch.treePoints[exportEgo]);
+  const exportFolder = useAppSelector((state) => state.batch.clusterAnalysisByEgo?.[exportEgo]?.folder);
   const [exportStatus, setExportStatus] = useState<
     | { kind: "idle" }
     | { kind: "running" }
@@ -444,15 +449,15 @@ export default function Filtering() {
       setExportStatus({ kind: "error", message: "No batch id in route." });
       return;
     }
-    if (tree == null || treePoints == null) {
+    if (exportTree == null || exportTreePoints == null) {
       setExportStatus({
         kind: "error",
         message: "No parameter kd-tree yet — load a batch + clustering result first.",
       });
       return;
     }
-    const egoClusterInfo = clusterInfo?.["ITRI"];
-    const egoClusteringResult = clusteringResult?.["ITRI"];
+    const egoClusterInfo = clusterInfo?.[exportEgo];
+    const egoClusteringResult = clusteringResult?.[exportEgo];
     const silhouette = (
       egoClusteringResult?.scores as Record<string, number> | undefined
     )?.silhouetteScore;
@@ -472,7 +477,9 @@ export default function Filtering() {
       setExportStatus({ kind: "error", message: "No boundary KPI selected." });
       return;
     }
-    const folder = `${k}_cluster_s=${silhouette.toFixed(4)}`;
+    const folder = exportFolder ?? `${k}_cluster_s=${silhouette.toFixed(4)}`;
+    const egoTrials = trajectoryAnalysis?.[exportEgo]?.trials ?? {};
+    const egoBatch = Object.values(trajectoryAnalysis?.[exportEgo]?.batches ?? {})[0];
 
     // Payload parameterId (Mongo hash) -> human scenario parameter name, so
     // the export is readable without cross-referencing the GraphQL schema.
@@ -482,8 +489,8 @@ export default function Filtering() {
     // Match by array position instead, same fix, same assumption: both
     // arrays are built in the same scenario-parameter order.
     const paramNameById: Record<string, string> = {};
-    const firstTrialParams = Object.values(trials)[0]?.parameters ?? [];
-    const scenarioParams = batch?.scenario?.parameters ?? [];
+    const firstTrialParams = Object.values(egoTrials)[0]?.parameters ?? [];
+    const scenarioParams = egoBatch?.scenario?.parameters ?? [];
     firstTrialParams.forEach((tp, idx) => {
       const name = scenarioParams[idx]?.name;
       if (tp?.parameterId != null && name) {
@@ -496,7 +503,7 @@ export default function Filtering() {
       return label != null ? String(label) : null;
     };
     const passedByTrialId = (trialId: string): boolean | null => {
-      const trial = trials[trialId];
+      const trial = egoTrials[trialId];
       const metric = trial?.testObjectives?.criticalityMetrics.find(
         (m: any) =>
           `${m.keyPerformanceIndicator.id}` === String(boundaryMetric.kpi.id),
@@ -508,8 +515,8 @@ export default function Filtering() {
     let result;
     try {
       result = computeBoundaries({
-        treePoints,
-        tree,
+        treePoints: exportTreePoints,
+        tree: exportTree,
         kNN,
         paramNameById,
         labelByTrialId,
@@ -525,6 +532,7 @@ export default function Filtering() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         batchId: batchIdParam,
+        egoName: exportEgo,
         folder,
         kNN,
         kpi: boundaryMetric.kpi,
@@ -546,20 +554,21 @@ export default function Filtering() {
       .then(() => {
         setExportStatus({
           kind: "done",
-          message: `Saved ${folder}/odd_boundary_export.json (+ odd_all_trials.json, + .kNN${kNN} snapshot) — ${result!.collision_boundary.boundary_trials.length} collision-boundary, ${result!.cluster_boundary.boundary_trials.length} cluster-boundary trials (kNN=${kNN}). ${result!.n_trials_without_cluster_label} of ${result!.n_trials_considered} trials have no cluster label (not part of the clustering fit) and are excluded from collision-boundary matching.`,
+          message: `Saved ${exportEgo} / ${folder}/odd/output/odd_boundary_export.json (+ odd_all_trials.json, + .kNN${kNN} snapshot) — ${result!.collision_boundary.boundary_trials.length} collision-boundary, ${result!.cluster_boundary.boundary_trials.length} cluster-boundary trials (kNN=${kNN}). ${result!.n_trials_without_cluster_label} of ${result!.n_trials_considered} trials have no cluster label (not part of the clustering fit) and are excluded from collision-boundary matching.`,
         });
       })
       .catch((e) => setExportStatus({ kind: "error", message: String(e) }));
   }, [
     batchIdParam,
-    batch,
-    tree,
-    treePoints,
+    exportEgo,
+    exportFolder,
+    exportTree,
+    exportTreePoints,
+    trajectoryAnalysis,
     clusterInfo,
     clusteringResult,
     boundaryMetric,
     kNN,
-    trials,
   ]);
 
   return (
@@ -884,6 +893,13 @@ export default function Filtering() {
             }}
           />
         </Stack>
+        {egos.length > 1 && (
+          <Select size="small" value={exportEgo} aria-label="Boundary export Ego"
+            disabled={exportStatus.kind === "running"}
+            onChange={(event) => { setExportEgoChoice(event.target.value); setExportStatus({ kind: "idle" }); }}>
+            {egos.map((ego) => <MenuItem key={ego} value={ego}>{ego}</MenuItem>)}
+          </Select>
+        )}
         <Button
           size="small"
           variant="outlined"

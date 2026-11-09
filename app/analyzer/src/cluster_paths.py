@@ -6,10 +6,27 @@ legacy flat filenames under ``cluster_dir`` so older packs still open.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import os
 from pathlib import Path
-from typing import Literal, Optional, Union
+from typing import Iterator, Literal, Optional, TextIO, Union
+from uuid import uuid4
 
 Kind = Literal["raw", "processed", "output"]
+
+
+@contextmanager
+def atomic_text_output(target: Path) -> Iterator[TextIO]:
+    """Publish a completed artifact without exposing an incomplete document."""
+    target = Path(target)
+    pending = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    stream = pending.open("x", encoding="utf-8")
+    try:
+        with stream:
+            yield stream
+        os.replace(pending, target)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def run_source_dir(run_dir: Union[str, Path], *, for_write: bool = False) -> Path:

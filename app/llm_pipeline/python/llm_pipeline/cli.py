@@ -71,9 +71,9 @@ def main() -> None:
     # odd-export (S2 Python twin): deterministic, no LLM. Needs network (saved
     # analysis zip) unless --analysis-zip is a local file.
     oe = sub.add_parser("odd-export", help="S2 — write odd_boundary_export.json + odd_all_trials.json")
-    oe.add_argument("--run-dir", required=True, help="results/batch<id>/<k>_cluster_s=.../")
+    oe.add_argument("--run-dir", required=True, help="results/batch<id>[_<ego>]/<k>_cluster_s=.../")
     oe.add_argument("--kNN", type=int, default=10)
-    oe.add_argument("--ego-name", default="ITRI")
+    oe.add_argument("--ego-name", default=None, help="Override check for the Ego encoded in the run directory")
     oe.add_argument("--duration-mode", default="full")
     oe.add_argument("--save-doc-id", type=int, default=None,
                      help="Specific savedTrajectoryAnalysis doc id (default: latest)")

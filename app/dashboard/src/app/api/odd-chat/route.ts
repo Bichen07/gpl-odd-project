@@ -5,9 +5,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { runArtifactPath } from "@/app/api/_lib/runArtifactPaths";
-import { validateAnalysisState } from "@/app/_shared/utils/analysisState";
-import { classifyGuidedQuestion, explainGuidedScope } from "@/app/_shared/utils/guidedQa";
-import { selectedEvidenceAnswer } from "./selectedEvidence";
+import { readResultRunDirectory, resultsBatchDirName } from "../_lib/resultsBatchDir";
+import { isResultEgo, validateAnalysisState } from "@/app/_shared/utils/analysisState";
+import { classifyGuidedQuestion, explainGuidedScope, requestedReplayerTime } from "@/app/_shared/utils/guidedQa";
+import { requestedCollisionWindow, runPreviewTool, wantsEvidenceReport } from "./agentPreview";
+import { wantsTrialEvidenceOverview, wantsTrialSensitivity, wantsTrialTimeline } from "./selectedEvidence";
+import { ANALYSIS_MODELS, analysisProvider } from "@/app/_shared/utils/analysisModels";
 
 /**
  * S5 (part 2) — ODD Q&A over one run's `odd_chat_briefing.json`.
@@ -41,6 +44,13 @@ const DEFAULT_CONVERSATION_ID = "default";
 
 type ChatLogEntry = {
   timestamp: string;
+  guidedAnswer?: NonNullable<ReturnType<typeof explainGuidedScope>>;
+  proposal?: ReturnType<typeof runPreviewTool>["proposal"];
+  audit?: ReturnType<typeof runPreviewTool>["audit"];
+  context?: ReturnType<typeof validateAnalysisState>;
+  navigationTarget?: ReturnType<typeof runPreviewTool>["navigationTarget"];
+  collisionWindowTarget?: ReturnType<typeof runPreviewTool>["collisionWindowTarget"];
+  evidenceReportTarget?: ReturnType<typeof runPreviewTool>["evidenceReportTarget"];
   conversation_id?: string;
   question: string;
   answer: string;
@@ -72,11 +82,9 @@ function findProjectRoot(start: string): string {
   return path.resolve(start, "..", "..");
 }
 
-function resolveRunDir(batchId: string, folder: string): string | null {
-  if (!/^\d+$/.test(batchId) || !/^[\w=.+-]+$/.test(folder) || folder === "." || folder === "..") return null;
+function resolveRunDir(batchId: string, folder: string, egoName: string): string | null {
   const projectRoot = findProjectRoot(process.cwd());
-  const runDir = path.join(projectRoot, "results", `batch${batchId}`, folder);
-  return fs.existsSync(runDir) ? runDir : null;
+  return readResultRunDirectory(path.join(projectRoot, "results"), batchId, egoName, folder);
 }
 
 function readChatLog(runDir: string): ChatLogEntry[] {
@@ -113,7 +121,7 @@ function presentTurn(entry: ChatLogEntry): ChatLogEntry {
     ...entry,
     asked: `asked: ${exchangeValue(entry.asked)}`,
     sent: `send: ${exchangeValue(entry.sent)}`,
-    citations: [],
+    citations: entry.citations ?? [],
   };
 }
 
@@ -232,10 +240,11 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const batchId = url.searchParams.get("batchId") ?? "";
   const folder = url.searchParams.get("folder") ?? "";
-  if (!/^\d+$/.test(batchId) || !folder) {
+  const egoName = url.searchParams.get("egoName") ?? "ITRI";
+  if (!/^\d+$/.test(batchId) || !folder || !isResultEgo(egoName)) {
     return NextResponse.json({ error: "batchId (int) and folder required" }, { status: 400 });
   }
-  const runDir = resolveRunDir(batchId, folder);
+  const runDir = resolveRunDir(batchId, folder, egoName);
   if (!runDir) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
   }
@@ -279,15 +288,16 @@ function resolveChatTarget(body: Record<string, unknown>): {
 } | NextResponse {
   const batchId = String(body.batchId ?? "");
   const folder = String(body.folder ?? "");
+  const egoName = body.egoName === undefined ? "ITRI" : body.egoName;
   const conversationId =
     typeof body.conversationId === "string" ? body.conversationId.trim() : "";
-  if (!/^\d+$/.test(batchId) || !folder) {
+  if (!/^\d+$/.test(batchId) || !folder || !isResultEgo(egoName)) {
     return NextResponse.json({ error: "batchId (int) and folder required" }, { status: 400 });
   }
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(conversationId)) {
     return NextResponse.json({ error: "conversationId is invalid" }, { status: 400 });
   }
-  const runDir = resolveRunDir(batchId, folder);
+  const runDir = resolveRunDir(batchId, folder, egoName);
   if (!runDir) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
   }
@@ -351,6 +361,7 @@ export async function POST(req: NextRequest) {
 
   const batchId = String(body.batchId ?? "");
   const folder = String(body.folder ?? "");
+  const egoName = body.egoName === undefined ? "ITRI" : body.egoName;
   const question = typeof body.question === "string" ? body.question.trim() : "";
   const requestedConversationId =
     typeof body.conversationId === "string" ? body.conversationId.trim() : DEFAULT_CONVERSATION_ID;
@@ -361,7 +372,7 @@ export async function POST(req: NextRequest) {
   const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
   const historyTurns = typeof body.historyTurns === "number" ? body.historyTurns : 8;
 
-  if (!/^\d+$/.test(batchId) || !folder) {
+  if (!/^\d+$/.test(batchId) || !folder || !isResultEgo(egoName)) {
     return NextResponse.json({ error: "batchId (int) and folder required" }, { status: 400 });
   }
   if (!question) {
@@ -373,7 +384,7 @@ export async function POST(req: NextRequest) {
   }
   if (body.analysisState !== undefined) {
     try {
-      const state = validateAnalysisState(body.analysisState, batchId, folder);
+      const state = validateAnalysisState(body.analysisState, batchId, folder, egoName);
       analysisState = { state, sha256: createHash("sha256").update(JSON.stringify(state)).digest("hex") };
     } catch (error) {
       return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid Dashboard context." }, { status: 400 });
@@ -381,29 +392,68 @@ export async function POST(req: NextRequest) {
   }
 
   const projectRoot = findProjectRoot(process.cwd());
-  const runDir = resolveRunDir(batchId, folder);
+  const runDir = resolveRunDir(batchId, folder, egoName);
   if (!runDir) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
   }
   const guided = body.guided === true && analysisState != null;
   if (guided && analysisState) {
+    const context = analysisState.state;
+    const saveLocal = (result: Pick<ChatLogEntry, "guidedAnswer" | "proposal" | "audit" | "navigationTarget" | "evidenceReportTarget" | "collisionWindowTarget"> & {
+      guidedAnswer: NonNullable<ChatLogEntry["guidedAnswer"]>;
+    }) => {
+      const logPath = runArtifactPath(runDir, "oddChatLog");
+      const entry: ChatLogEntry = {
+        timestamp: new Date().toISOString(), conversation_id: conversationId, question,
+        answer: result.guidedAnswer.answer, citations: result.guidedAnswer.citations.map(({ label }) => label),
+        model: "local", dry_run: false, context, ...result,
+      };
+      try {
+        fs.mkdirSync(path.dirname(logPath), { recursive: true });
+        fs.appendFileSync(logPath, JSON.stringify(entry) + "\n", "utf8");
+      } catch {
+        return NextResponse.json({ error: "Could not save the conversation. Your question can be retried." }, { status: 500 });
+      }
+      return NextResponse.json({ ...result, analysisState, local: true });
+    };
     const scope = classifyGuidedQuestion(question, body.scope);
+    const tool = scope !== "unsupported" && requestedCollisionWindow(question) != null ? "propose_collision_window" :
+      scope === "analysis_request" && wantsEvidenceReport(question) ? "propose_evidence_report" :
+      scope === "interface_method" ? "describe_current_view" :
+      scope === "analysis_request" ? (requestedReplayerTime(question) == null ? "propose_analysis" : "propose_navigation") :
+      scope === "data_grounded" && /^summari[sz]e (?:the )?selected trials[.!]?$/i.test(question) ? "summarize_selection" :
+      scope === "data_grounded" && /^list (?:the )?run artifacts[.!]?$/i.test(question) ? "search_run_artifacts" :
+      scope === "data_grounded" && (wantsTrialEvidenceOverview(question) || wantsTrialSensitivity(question) || wantsTrialTimeline(question) ||
+        /selected (?:trial|actor|vehicle)|playhead|doing here|at this time|目前|選取|這台車/i.test(question))
+        ? "get_trial_evidence" : null;
+    if (tool) {
+      const preview = runPreviewTool({ tool }, runDir, analysisState.state, question);
+      return saveLocal(preview);
+    }
     const local = explainGuidedScope(scope, question);
-    if (local) return NextResponse.json({ guidedAnswer: local, analysisState, local: true });
-    if (/selected (?:trial|actor|vehicle)|playhead|doing here|at this time|目前|選取|這台車/i.test(question)) {
-      return NextResponse.json({ guidedAnswer: selectedEvidenceAnswer(runDir, analysisState.state), analysisState, local: true });
-    }
-    if (!apiKey.trim()) {
-      return NextResponse.json({ error: "This question uses the model. Enter the API key first.", requiresApiKey: true }, { status: 400 });
-    }
+    if (local) return saveLocal({ guidedAnswer: local });
+  }
+  const provider = analysisProvider(model);
+  if (!ANALYSIS_MODELS.some(({ id }) => id === model)) {
+    return NextResponse.json({ error: "Choose an available model in Model setup." }, { status: 400 });
+  }
+  if (!apiKey.trim()) {
+    return NextResponse.json({ error: `Enter a ${provider} API key for ${model}.`, requiresApiKey: true }, { status: 400 });
+  }
+  if ((provider === "Google" && /^sk-/.test(apiKey.trim())) ||
+      (provider === "OpenAI" && /^AIza/.test(apiKey.trim()))) {
+    return NextResponse.json({
+      error: `This key appears to be for a different provider. Choose a ${provider} key for ${model}, or change the model.`,
+      requiresApiKey: true,
+    }, { status: 400 });
   }
   if (!fs.existsSync(runArtifactPath(runDir, "oddBriefing"))) {
     return NextResponse.json(
       {
         error:
           "odd_chat_briefing.json not found for this run. Build it first: " +
-          "python -m llm_pipeline.cli odd-briefing --run-dir results/batch" +
-          batchId +
+          "python -m llm_pipeline.cli odd-briefing --run-dir results/" +
+          resultsBatchDirName(batchId, egoName) +
           "/" +
           folder +
           " (needs S2 odd-export first for the boundary section).",
@@ -458,10 +508,9 @@ export async function POST(req: NextRequest) {
   }
 
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
-  if (apiKey) {
-    if (model.startsWith("gpt") || model.startsWith("o")) env.OPENAI_API_KEY = apiKey;
-    else env.GOOGLE_API_KEY = apiKey;
-  }
+  delete env.OPENAI_API_KEY;
+  delete env.GOOGLE_API_KEY;
+  env[provider === "OpenAI" ? "OPENAI_API_KEY" : "GOOGLE_API_KEY"] = apiKey.trim();
 
   return new Promise<NextResponse>((resolve) => {
     const child = spawn("bash", args, { cwd: projectRoot, env });
@@ -487,9 +536,14 @@ export async function POST(req: NextRequest) {
         /* best effort cleanup */
       }
       if (code !== 0) {
+        const detail = /(?:401|UNAUTHENTICATED|API_KEY_INVALID|invalid.api.key)/i.test(stderr)
+          ? "Check the API key and its permissions."
+          : /(?:429|RESOURCE_EXHAUSTED|insufficient_quota)/i.test(stderr)
+            ? "Check the provider's quota, billing, or rate limit."
+            : "Check access to the selected model and try again.";
         resolve(
           NextResponse.json(
-            { error: `odd-chat exited with code ${code}`, stderr: stderr.slice(-4000) },
+            { error: `${provider} Q&A failed for ${model}. ${detail}` },
             { status: 500 },
           ),
         );

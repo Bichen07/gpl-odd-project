@@ -23,7 +23,10 @@ import { MoreHoriz, PushPin, Send, InfoOutlined, History } from "@mui/icons-mate
 import type { ChatTurn } from "../../types";
 import type { AnalysisState } from "@/app/_shared/utils/analysisState";
 import { answerScopes, type AnswerScope, type GuidedAnswer } from "@/app/_shared/utils/guidedQa";
-import { useOddChatSync, type ConversationSummary, type TrialAttachment } from "../../../_tabs/explore/components/dock/chatContext";
+import { useOddChatSync, type ConversationSummary, type ReplayerPrompt, type TrialAttachment } from "../../../_tabs/explore/components/dock/chatContext";
+import { CollisionWindowConfirmation } from "./CollisionWindowConfirmation";
+import { EvidenceReportConfirmation } from "./EvidenceReportConfirmation";
+import { NavigationConfirmation } from "./NavigationConfirmation";
 
 function exchangeValue(value: string | null | undefined): string {
   const text = (value ?? "").trim();
@@ -48,6 +51,7 @@ function exchangeValue(value: string | null | undefined): string {
 // anyone asking questions from a terminal.
 export default function OddChatPanel({
   batchId,
+  egoName = "ITRI",
   folder,
   apiKey,
   model,
@@ -57,8 +61,12 @@ export default function OddChatPanel({
   compact = false,
   reloadToken = 0,
   captureAnalysisState,
+  replayerPrompt,
+  onClearReplayerPrompt,
+  replayNavigation,
 }: {
   batchId: string;
+  egoName?: string;
   folder: string;
   apiKey: string;
   model: string;
@@ -68,6 +76,13 @@ export default function OddChatPanel({
   compact?: boolean;
   /** Bumped when the ODD Q&A tab is opened or clicked again. Reloads the newest log. */
   reloadToken?: number;
+  replayerPrompt?: ReplayerPrompt | null;
+  onClearReplayerPrompt?: () => void;
+  replayNavigation?: {
+    capture: () => { state: AnalysisState; sourceRevision: number };
+    apply: (seconds: number) => number;
+    observed: (trialId: string, seconds: number, revision: number) => boolean;
+  };
   captureAnalysisState?: () => AnalysisState;
 }) {
   const [history, setHistory] = useState<ChatTurn[]>([]);
@@ -79,8 +94,34 @@ export default function OddChatPanel({
   const [question, setQuestion] = useState("");
   const [sentState, setSentState] = useState<AnalysisState | null>(null);
   const [guidedScope, setGuidedScope] = useState<"auto" | AnswerScope>("auto");
-  const [guidedTurn, setGuidedTurn] = useState<{ question: string; result: GuidedAnswer } | null>(null);
+  const [dismissed, setDismissed] = useState<Record<string, boolean>>({});
   const guided = Boolean(captureAnalysisState);
+  const canNavigate = replayNavigation != null;
+  const [navigationEnabled, setNavigationEnabled] = useState(false);
+  useEffect(() => {
+    if (!canNavigate) return;
+    const controller = new AbortController();
+    fetch("/api/replayer-navigation", { signal: controller.signal, cache: "no-store" })
+      .then((response) => response.json())
+      .then((data) => { if (!controller.signal.aborted) setNavigationEnabled(data.enabled === true); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [canNavigate]);
+  const [pinnedReplay, setPinnedReplay] = useState<{ prompt: ReplayerPrompt; state: AnalysisState } | null>(null);
+  const replayerContext = pinnedReplay && pinnedReplay.prompt === replayerPrompt &&
+    pinnedReplay.state.batchId === batchId && pinnedReplay.state.egoName === egoName && pinnedReplay.state.run === folder ? pinnedReplay.state : null;
+  useEffect(() => {
+    if (!replayerPrompt || !captureAnalysisState) return;
+    const context = captureAnalysisState();
+    setPinnedReplay({ prompt: replayerPrompt, state: {
+      ...context,
+      replayer: { ...context.replayer, seconds: context.replayer.mode === "time" ? replayerPrompt.seconds : null },
+    } });
+    setGuidedScope("data_grounded");
+    setQuestion("What was the selected actor doing here?");
+  // Capture the selection once for each explicit Replayer request.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayerPrompt]);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
@@ -102,10 +143,10 @@ export default function OddChatPanel({
   const seen = useRef(0);
   const requestGen = useRef(0);
   const reloading = useRef(false);
-  const folderKey = `${batchId}|${folder}`;
+  const folderKey = `${batchId}|${egoName}|${folder}`;
+  const runPath = `results/batch${batchId}${egoName === "ITRI" ? "" : `_${egoName}`}/${folder}`;
   useEffect(() => {
     setSentState(null);
-    setGuidedTurn(null);
   }, [folderKey, conversationId]);
 
   const share = useCallback((
@@ -131,6 +172,7 @@ export default function OddChatPanel({
     setLoadingHistory(true);
     const query = new URLSearchParams({
       batchId,
+      egoName,
       folder,
     });
     if (selectedConversationId) query.set("conversationId", selectedConversationId);
@@ -171,7 +213,7 @@ export default function OddChatPanel({
         if (opts?.latest && gen === requestGen.current) reloading.current = false;
         if (gen === requestGen.current) setLoadingHistory(false);
       });
-  }, [batchId, folder, share, sync]);
+  }, [batchId, egoName, folder, share, sync]);
 
   const syncRef = useRef(sync);
   syncRef.current = sync;
@@ -233,6 +275,7 @@ export default function OddChatPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         batchId: Number(batchId),
+          egoName,
         folder,
         trialIds: attachment.trialIds,
         source: attachment.source,
@@ -249,7 +292,7 @@ export default function OddChatPanel({
     return () => {
       cancel = true;
     };
-  }, [attachmentKey, batchId, folder]);
+  }, [attachmentKey, batchId, egoName, folder]);
 
   const menuConversation = conversations.find((conversation) => conversation.id === menuConversationId);
 
@@ -270,6 +313,7 @@ export default function OddChatPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           batchId: Number(batchId),
+          egoName,
           folder,
           conversationId: target,
           title,
@@ -317,6 +361,7 @@ export default function OddChatPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           batchId: Number(batchId),
+          egoName,
           folder,
           conversationId: target,
           pinned,
@@ -343,6 +388,7 @@ export default function OddChatPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           batchId: Number(batchId),
+          egoName,
           folder,
           conversationId: target,
         }),
@@ -395,7 +441,7 @@ export default function OddChatPanel({
           },
           ...conversations,
         ];
-    if (!guided) {
+    {
       sync.claim();
       share(activeConversationId, history, listedNow, {
         briefingAvailable,
@@ -409,12 +455,13 @@ export default function OddChatPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           batchId: Number(batchId),
+          egoName,
           folder,
           conversationId: activeConversationId,
           question: q,
           model,
           apiKey: String(apiKey).trim(),
-          analysisState: captureAnalysisState?.(),
+          analysisState: replayerContext ?? captureAnalysisState?.(),
           guided,
           scope: guidedScope,
           attachment: attachment
@@ -428,9 +475,10 @@ export default function OddChatPanel({
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
       setSentState(data.analysisState?.state ?? null);
-      if (data.guidedAnswer) setGuidedTurn({ question: q, result: data.guidedAnswer });
       setQuestion("");
-      if (!data.local) await loadHistory(activeConversationId);
+      setPinnedReplay(null);
+      onClearReplayerPrompt?.();
+      await loadHistory(activeConversationId);
     } catch (e) {
       setAskError(e instanceof Error ? e.message : String(e));
       setQuestion(q);
@@ -455,7 +503,7 @@ export default function OddChatPanel({
       const res = await fetch("/api/conversation-trials", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batchId: Number(batchId), folder, trialIds: ids }),
+        body: JSON.stringify({ batchId: Number(batchId), egoName, folder, trialIds: ids }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -689,14 +737,16 @@ export default function OddChatPanel({
         <Stack alignItems="center" sx={{ py: 2 }}>
           <CircularProgress size={22} />
         </Stack>
-      ) : !briefingAvailable && !guided ? (
+      ) : !briefingAvailable && !guided && history.length === 0 && conversations.length === 0 ? (
         <Alert severity="info">
           <Typography variant="body2">
-            <strong>Not available yet.</strong> Build the briefing first (needs S2 boundary
-            export):
+            <strong>Not available yet.</strong> Build the briefing for this run.
           </Typography>
           <Typography variant="body2" component="pre" sx={{ fontSize: "0.78rem", mt: 0.5 }}>
-            {`python -m llm_pipeline.cli odd-export --run-dir results/batch${batchId}/${folder}\npython -m llm_pipeline.cli odd-rules --run-dir results/batch${batchId}/${folder}\npython -m llm_pipeline.cli odd-briefing --run-dir results/batch${batchId}/${folder}`}
+            {[
+              "odd-export", "odd-rules",
+              "odd-briefing",
+            ].map((command) => `python -m llm_pipeline.cli ${command} --run-dir ${runPath}`).join("\n")}
           </Typography>
         </Alert>
       ) : (
@@ -733,12 +783,14 @@ export default function OddChatPanel({
               gap: 1.5,
             }}
           >
-            {history.length === 0 && !pendingQuestion && !guidedTurn ? (
+            {history.length === 0 && !pendingQuestion ? (
               <Typography variant="body2" color="text.secondary" sx={{ m: "auto", textAlign: "center" }}>
                 Ask a question about this run.
               </Typography>
             ) : (
-              history.map((t, i) => (
+              history.map((t, i) => {
+                const turnKey = `${conversationId}-${t.timestamp}-${i}`;
+                return (
                 <Stack key={`${t.timestamp ?? "turn"}-${i}`} spacing={1.5} sx={{ width: "100%", minWidth: 0 }}>
                   <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                     <Box
@@ -773,12 +825,84 @@ export default function OddChatPanel({
                       <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                         {t.answer}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1, overflowWrap: "anywhere" }}>
+            {t.guidedAnswer && (
+              <Paper variant="outlined" sx={{ p: 1.25 }}>
+                <Chip size="small" label={answerScopes[t.guidedAnswer.scope]} />
+                {t.context?.replayer.seconds != null && <Typography variant="caption" display="block">
+                  Replayer · {t.context.replayer.seconds.toFixed(2)} s
+                  {t.context.actor ? ` · Trial ${t.context.actor.trialId} · Track ${t.context.actor.trackId}` : ""}
+                </Typography>}
+                {t.guidedAnswer.citations.map((citation) => (
+                  <Typography key={citation.label} variant="caption" display="block">
+                    {citation.href ? <a href={citation.href} target="_blank" rel="noreferrer">{citation.label}</a> : citation.label}
+                  </Typography>
+                ))}
+                {t.guidedAnswer.limitations.map((limit) => <Typography key={limit} variant="caption" display="block">{limit}</Typography>)}
+                {t.evidenceReportTarget && replayNavigation && (
+                  navigationEnabled ? <EvidenceReportConfirmation target={t.evidenceReportTarget} capture={replayNavigation.capture} />
+                    : <Typography variant="caption" display="block">Report approval is disabled on this Dashboard.</Typography>
+                )}
+                {t.navigationTarget && replayNavigation && captureAnalysisState && (
+                  navigationEnabled ? <NavigationConfirmation
+                    target={t.navigationTarget}
+                    capture={replayNavigation.capture}
+                    apply={replayNavigation.apply}
+                    observed={replayNavigation.observed}
+                  /> : <Typography variant="caption" display="block">Jump approval is disabled on this Dashboard.</Typography>
+                )}
+                {t.proposal && !dismissed[turnKey + ":preview"] && (
+                  <Stack spacing={0.5} sx={{ my: 1, p: 1, border: 1, borderColor: "divider", borderRadius: 1 }}>
+                    <Typography variant="subtitle2">
+                      {t.proposal.method === "collision_window" ? "Preview · Analyze collision window" : "Preview · Inspect actor annotations"}
+                    </Typography>
+                    <Typography variant="body2">
+                      Trial {t.proposal.trialId ?? "unselected"} · Track {t.proposal.trackId ?? "all"}
+                      {" · "}{t.proposal.seconds == null ? "Time unselected" : `${t.proposal.seconds} s`}
+                    </Typography>
+                    {t.proposal.method === "collision_window" && <Typography variant="caption">
+                      Review window {t.proposal.startSeconds.toFixed(3)}–{t.proposal.endSeconds.toFixed(3)} s
+                    </Typography>}
+                    <Typography variant="caption">{t.proposal.output} · {t.proposal.affectedView}</Typography>
+                    <Typography variant="caption">{t.proposal.assumptions}</Typography>
+                    <Typography variant="caption">{t.proposal.estimatedDuration} · 0 model calls · {t.collisionWindowTarget && navigationEnabled ? "Confirmation required" : "Execution disabled"}</Typography>
+                    {t.collisionWindowTarget && replayNavigation && navigationEnabled && <CollisionWindowConfirmation
+                      target={t.collisionWindowTarget} capture={replayNavigation.capture} />}
+                    <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() =>
+                      setDismissed((prev) => ({ ...prev, [turnKey + ":preview"]: true }))}>Dismiss preview</Button>
+                  </Stack>
+                )}
+                {t.audit && (
+                  <Box component="details" sx={{ fontSize: "0.75rem", overflowWrap: "anywhere" }}>
+                    <summary>Tool trace</summary>
+                    <div>Request {t.audit.requestId} · {t.audit.tool} · {t.audit.latencyMs} ms</div>
+                    <div>Dashboard state SHA-256 {t.audit.stateSha256}</div>
+                    {t.audit.evidenceSha256 && <div>Evidence SHA-256 {t.audit.evidenceSha256}</div>}
+                    {Object.entries(t.audit.artifactHashes ?? {}).map(([file, digest]) => (
+                      <div key={file}>{file} · SHA-256 {digest}</div>
+                    ))}
+                  </Box>
+                )}
+                {guided && t.guidedAnswer.suggestions.length > 0 && !dismissed[turnKey + ":suggestions"] && (
+                  <Stack direction="row" flexWrap="wrap">
+                    {t.guidedAnswer.suggestions.slice(0, 3).map((suggestion) => (
+                      <Button key={suggestion} size="small" onClick={() => { setGuidedScope("auto"); setQuestion(suggestion); }}>{suggestion}</Button>
+                    ))}
+                    <Button size="small" aria-label="Dismiss suggestions" onClick={() =>
+                      setDismissed((prev) => ({ ...prev, [turnKey + ":suggestions"]: true }))}>Dismiss</Button>
+                  </Stack>
+                )}
+              </Paper>
+            )}
+                      {!t.guidedAnswer && t.citations?.map((citation) => (
+                        <Typography key={citation} variant="caption" display="block">Source: {citation}</Typography>
+                      ))}
+                      {!t.guidedAnswer && (<>                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1, overflowWrap: "anywhere" }}>
                         asked: {exchangeValue(t.asked)}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>
                         send: {exchangeValue(t.sent)}
                       </Typography>
+</>)}
                       {t.dry_run && (
                         <Chip label="dry-run" size="small" color="warning" sx={{ mt: 0.5 }} />
                       )}
@@ -789,7 +913,7 @@ export default function OddChatPanel({
                               <Box
                                 component="img"
                                 alt={image.label || "BEV frame"}
-                                src={`/api/run-frame?batchId=${encodeURIComponent(batchId)}&folder=${encodeURIComponent(folder)}&rel=${encodeURIComponent(image.rel)}`}
+                                src={`/api/run-frame?batchId=${encodeURIComponent(batchId)}&egoName=${encodeURIComponent(egoName)}&folder=${encodeURIComponent(folder)}&rel=${encodeURIComponent(image.rel)}`}
                                 sx={{ width: "100%", borderRadius: 1, display: "block" }}
                               />
                               <Typography variant="caption" color="text.secondary">
@@ -813,7 +937,7 @@ export default function OddChatPanel({
                     </Box>
                   </Box>
                 </Stack>
-              ))
+              ); })
             )}
             {pendingQuestion && (
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
@@ -849,30 +973,7 @@ export default function OddChatPanel({
                 </Box>
               </Box>
             )}
-            {guidedTurn && (
-              <Paper variant="outlined" sx={{ p: 1.25 }}>
-                <Chip size="small" label={answerScopes[guidedTurn.result.scope]} />
-                {guidedTurn.result.answer && <>
-                  <Typography variant="caption" display="block" sx={{ mt: 0.75 }}>{guidedTurn.question}</Typography>
-                  <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", mt: 0.5 }}>{guidedTurn.result.answer}</Typography>
-                </>}
-                {guidedTurn.result.citations.map((citation) => (
-                  <Typography key={citation.label} variant="caption" display="block">
-                    {citation.href ? <a href={citation.href} target="_blank" rel="noreferrer">{citation.label}</a> : citation.label}
-                  </Typography>
-                ))}
-                {guidedTurn.result.limitations.map((limit) => <Typography key={limit} variant="caption" display="block">{limit}</Typography>)}
-                {guidedTurn.result.suggestions.length > 0 && (
-                  <Stack direction="row" flexWrap="wrap">
-                    {guidedTurn.result.suggestions.slice(0, 3).map((suggestion) => (
-                      <Button key={suggestion} size="small" onClick={() => { setGuidedScope("auto"); setQuestion(suggestion); }}>{suggestion}</Button>
-                    ))}
-                    <Button size="small" aria-label="Dismiss suggestions" onClick={() =>
-                      setGuidedTurn({ ...guidedTurn, result: { ...guidedTurn.result, suggestions: [] } })}>Dismiss</Button>
-                  </Stack>
-                )}
-              </Paper>
-            )}
+
           </Box>
 
           {askError && (
@@ -899,6 +1000,15 @@ export default function OddChatPanel({
             </Typography>
           )}
 
+          {replayerContext && (
+            <Chip sx={{ mb: 1 }} label={`Replayer · ${replayerContext.replayer.seconds?.toFixed(2) ?? "Time unavailable"}${replayerContext.replayer.seconds == null ? "" : " s"} · ${replayerContext.actor ? `Trial ${replayerContext.actor.trialId} / Track ${replayerContext.actor.trackId}` : `${replayerContext.selection.total} selected trial(s)`}`}
+              onDelete={() => { setPinnedReplay(null); onClearReplayerPrompt?.(); }} />
+          )}
+          {pinnedReplay && !replayerContext && (
+            <Typography variant="caption" sx={{ display: "block", mb: 1 }}>
+              Replayer context was cleared. Open the current moment from Replayer to attach it again.
+            </Typography>
+          )}
           {guided && <TextField select size="small" label="Question scope" value={guidedScope}
             onChange={(event) => setGuidedScope(event.target.value as "auto" | AnswerScope)} sx={{ mb: 1 }}>
             <MenuItem value="auto">Auto</MenuItem>

@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from llm_pipeline import odd_chat
+from llm_pipeline import odd_briefing, odd_chat
 
 
 def test_guided_retrieval_preserves_context_and_source():
@@ -31,3 +31,11 @@ def test_guided_retrieval_preserves_context_and_source():
         assert any('"version":"analysis_state/v1"' in msg["content"] for msg in call.args[1])
     assert fetch.call_args.args[1]["trial_id"] == "42"
     assert log.call_args.args[1] == question
+
+
+def test_briefing_identifies_named_ego_directory(tmp_path):
+    run = tmp_path / "batch7_ITRILatest" / "3_cluster_s=0.7395"
+    run.mkdir(parents=True)
+    briefing = odd_briefing.build_briefing(run)
+    assert briefing["run"]["batch_id"] == 7
+    assert briefing["run"]["ego_name"] == "ITRILatest"

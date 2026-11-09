@@ -1,5 +1,7 @@
 "use client";
 
+import { useChatUi, type ReplayerPrompt } from "../../chatContext";
+import { verifiedCaseStudyMotion } from "@/app/_shared/utils/savedAnalysisArchive";
 import chroma from "chroma-js";
 import { SVGScene } from "@pixi-essentials/svg";
 import {
@@ -31,7 +33,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
 } from "@mui/material";
-import { PlayArrow, Stop, ArrowDropDown } from "@mui/icons-material";
+import { PlayArrow, Pause, ArrowDropDown } from "@mui/icons-material";
 import {
   useEffect,
   useMemo,
@@ -51,6 +53,7 @@ import {
   getTrajectoryFromTrial,
 } from "@/app/_shared/graphql/queries/trials";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks";
+import { store } from "../../../../redux/store";
 import {
   viewerModes,
   batchSlice,
@@ -88,7 +91,7 @@ import {
   resolveReplayerClusterCaption,
 } from "@/app/_shared/utils/replayerCaption";
 import { resolveReplayerFocusTrial } from "@/app/_shared/utils/replayerFocusTrial";
-import { clearReplayerTime, recordReplayerActor, recordReplayerTime } from "@/app/_shared/utils/replayerClock";
+import { advanceReplayClock, clearReplayerTime, recordDrawnReplayFrame, recordReplayerActor, recordReplayerTime, type ReplayClock } from "@/app/_shared/utils/replayerClock";
 
 type ReplayerAnnotation = {
   id: string;
@@ -149,21 +152,6 @@ const globalStorage = {
   },
 };
 
-export const appData: {
-  manualTimeChanged: number;
-  manualTimeOverride: number;
-  nViewers: number;
-  paused: boolean;
-  lastTime: { [name: string]: number };
-  timeMax: number;
-} = {
-  manualTimeChanged: 0,
-  manualTimeOverride: 0,
-  paused: false,
-  lastTime: {},
-  nViewers: 0,
-  timeMax: 0,
-};
 const panelName = "replayer";
 
 const Replayer = () => {
@@ -175,8 +163,7 @@ const Replayer = () => {
     : routeParams?.id;
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const timeTypographyRef = useRef<HTMLDivElement>(null);
-  const timeSliderRef = useRef<HTMLDivElement>(null);
+  const playback = useRef<ReplayClock>({ seconds: 0, revision: -1, frameMs: 0, playing: false });
   const sTypographyRef = useRef<HTMLDivElement>(null);
 
   const egos = useAppSelector((state) => state.batch.egos);
@@ -198,6 +185,9 @@ const Replayer = () => {
   const trajectoryAnalysis = useAppSelector(
     (state) => state.batch.trajectoryAnalysis,
   );
+  const chat = useChatUi();
+  const [askMenu, setAskMenu] = useState<{ left: number; top: number; prompt: ReplayerPrompt } | null>(null);
+  const [motionCoverage, setMotionCoverage] = useState<string[]>([]);
   const timeOrS = useAppSelector((state) => state.batch.timeOrS);
   const durationMode = useAppSelector((state) => state.batch.durationMode);
   const savedTrials = useMemo(() => {
@@ -300,6 +290,7 @@ const Replayer = () => {
   const clipTimeManualOverride = useAppSelector(
     (state) => state.batch.clipTimeManualOverride,
   );
+  const seekRevision = useAppSelector((state) => state.batch.clipSeekRevision);
   const clipTimePaused = useAppSelector((state) => state.batch.clipPaused);
   // const isBaseline = useAppSelector((state) => state.batch.baselineMode);
 
@@ -327,8 +318,24 @@ const Replayer = () => {
     [name: string]: number;
   } | null>(null);
 
-  const replayTimeSec = clipTimeManualOverride ?? 0;
-  const [displayTimeSec, setDisplayTimeSec] = useState(replayTimeSec);
+  const [displayTimeSec, setDisplayTimeSec] = useState(clipTimeManualOverride ?? 0);
+  const currentPlayhead = useCallback(() => {
+    const batch = store.getState().batch;
+    return playback.current.revision === batch.clipSeekRevision
+      ? playback.current.seconds : batch.clipTimeManualOverride ?? 0;
+  }, []);
+  const captureReplayPrompt = (egoName?: string): ReplayerPrompt | null => batchId ? {
+    batchId,
+    egoName,
+    sourceRevision: store.getState().batch.replaySourceRevision,
+    seconds: timeOrS === "time" ? currentPlayhead() : null,
+  } : null;
+  const seekTo = (seconds: number) => {
+    dispatch(batchSlice.actions.setClipPaused(true));
+    dispatch(batchSlice.actions.setClipTimeManualOverride(seconds));
+    if (batchId) recordReplayerTime(batchId, seconds);
+    setDisplayTimeSec(seconds);
+  };
   const [motiveOpen, setMotiveOpen] = useState<{
     key: string;
     title: string;
@@ -352,6 +359,11 @@ const Replayer = () => {
   >(null);
   const [showActorCards, setShowActorCards] = useState(true);
   useEffect(() => () => { if (batchId) clearReplayerTime(batchId); }, [batchId]);
+  useEffect(() => {
+    if (batchId) clearReplayerTime(batchId);
+    setAskMenu(null);
+    setSelectedAnnotation(null);
+  }, [batchId, trajectoryAnalysis]);
   const [showClusterSummary, setShowClusterSummary] = useState(false);
   const [actorCardSide, setActorCardSide] = useState<"auto" | "left" | "right">("auto");
   const annotationLayersRef = useRef<Record<string, Container>>({});
@@ -501,25 +513,14 @@ const Replayer = () => {
   }, [batchId, clusterAnalysisByEgo]);
 
   useEffect(() => {
-    if (clipTimeManualOverride != null && clipTimePaused) {
-      setDisplayTimeSec(clipTimeManualOverride);
-    }
-  }, [clipTimeManualOverride, clipTimePaused]);
+    setDisplayTimeSec(currentPlayhead());
+  }, [seekRevision, currentPlayhead]);
 
-  // Sync analysis caption time from the same clock the replayer ticker writes
-  // (timeTypographyRef). clipTimeManualOverride alone does not update during play.
   useEffect(() => {
     if (timeOrS !== "time") return undefined;
-    const id = window.setInterval(() => {
-      const text = timeTypographyRef.current?.innerText?.trim();
-      if (!text) return;
-      const t = parseFloat(text);
-      if (!Number.isNaN(t)) {
-        setDisplayTimeSec(t);
-      }
-    }, 50);
+    const id = window.setInterval(() => setDisplayTimeSec(currentPlayhead()), 50);
     return () => window.clearInterval(id);
-  }, [timeOrS]);
+  }, [timeOrS, currentPlayhead]);
 
   const [viewers, setViewers] = useState<{
     [egoName: string]: {
@@ -542,7 +543,7 @@ const Replayer = () => {
   >(undefined);
 
   const timelineMaxSec = useMemo(() => {
-    let max = Number.isFinite(appData.timeMax) ? appData.timeMax : 0;
+    let max = 0;
     for (const egoTrajectories of Object.values(trajectories ?? {})) {
       for (const trajectory of Object.values(egoTrajectories ?? {})) {
         const times = trajectory?.time;
@@ -698,13 +699,6 @@ const Replayer = () => {
     [trajectories, displayTimeSec],
   );
 
-  useEffect(() => {
-    appData.paused = clipTimePaused;
-  }, [clipTimePaused]);
-  useEffect(() => {
-    appData.manualTimeChanged = 0;
-    appData.manualTimeOverride = clipTimeManualOverride ?? 0;
-  }, [clipTimeManualOverride]);
 
   useEffect(() => {
     if (trajectoryAnalysis != null) {
@@ -712,8 +706,10 @@ const Replayer = () => {
     }
     const trialIds = selectedTrialIds.value.map((v) => Number(v)).filter((id) => id > 0);
     if (trialIds.length === 0) {
+      setTrajectories({});
       return;
     }
+    let cancelled = false;
     const fetchData = async () => {
       dispatch(batchSlice.actions.setClipTimeManualOverride(0));
       try {
@@ -729,28 +725,40 @@ const Replayer = () => {
           updated["main"][traj["trialId"]] = traj;
         }
 
-        setTrajectories(updated);
+        if (!cancelled) setTrajectories(updated);
       } catch (error) {
-        console.error("Failed to fetch trajectory data.", error);
+        if (!cancelled) console.error("Failed to fetch trajectory data.", error);
       }
     };
     fetchData();
+    return () => { cancelled = true; };
   }, [selectedTrialIds, trajectoryAnalysis]);
 
   useEffect(() => {
+    setMotionCoverage([]);
+    if (trajectoryAnalysis == null) return;
+    const request = new AbortController();
+    setTrajectories({});
     async function fetchAndUnzip() {
       if (trajectoryAnalysis == null) {
         return;
       }
       const updated: typeof trajectories = {};
+      const coverage: string[] = [];
       for (const egoName of Object.keys(trajectoryAnalysis ?? {})) {
-        const rawUrl =
-          trajectoryAnalysis[egoName].trajectoriesFileinfo?.url;
-        if (!rawUrl) continue;
+        const analysis = trajectoryAnalysis[egoName];
+        const motion = analysis.trajectoriesFileinfo;
+        if (!motion?.url) continue;
         try {
-        const url = payloadFileUrl(rawUrl);
-        const response = await axios.get(url, {
+        const original = payloadFileUrl(motion.url);
+        const verifiedLocal = verifiedCaseStudyMotion(batchId, egoName, analysis.id, motion);
+        const options = {
           responseType: "arraybuffer",
+          signal: request.signal,
+        } as const;
+        const response = await axios.get(verifiedLocal ?? original, options).catch((error) => {
+          if (!verifiedLocal || request.signal.aborted) throw error;
+          return axios.get(original, options);
         });
 
         const zipBlob = await response.data;
@@ -766,6 +774,7 @@ const Replayer = () => {
         if (jsonFileName == null) throw new Error("No JSON file found in ZIP");
 
         const jsonText = await zip.file(jsonFileName)?.async("text");
+        if (request.signal.aborted) return;
         const jsonObject = JSON.parse(jsonText ?? "") as Record<
           string,
           TrajectoryResponseData
@@ -775,7 +784,6 @@ const Replayer = () => {
         // exist in this save's clustering — otherwise a different experiment's
         // pack (Case Study 1 trajectories-270 vs ITRI clustering) would draw
         // the wrong cars. If overlap is tiny, show nothing rather than leftovers.
-        const analysis = trajectoryAnalysis[egoName];
         const allowed = new Set<string>();
         for (const tid of Object.keys(analysis?.trials ?? {})) {
           allowed.add(String(tid));
@@ -793,6 +801,7 @@ const Replayer = () => {
         }
         const ratio = allowed.size > 0 ? Object.keys(kept).length / allowed.size : 0;
         const matched = Object.keys(kept).length;
+        coverage.push(`${egoName}: motion available for ${matched}/${allowed.size} analysis trials.`);
         updated[egoName] = ratio >= 0.2 ? kept : {};
         if (ratio < 0.2) {
           const message =
@@ -806,6 +815,8 @@ const Replayer = () => {
           );
         }
         } catch (error) {
+          if (request.signal.aborted) return;
+          coverage.push(`${egoName}: the motion archive could not be loaded.`);
           console.error(`[Replayer] ${egoName} motion zip failed`, error);
           toast.error(
             `${egoName}: could not load the motion zip. Clustering is loaded; cars are not.`,
@@ -813,11 +824,15 @@ const Replayer = () => {
           updated[egoName] = {};
         }
       }
-      setTrajectories(updated);
+      if (!request.signal.aborted) {
+        setTrajectories(updated);
+        setMotionCoverage(coverage);
+      }
     }
 
     fetchAndUnzip();
-  }, [trajectoryAnalysis]);
+    return () => request.abort();
+  }, [batchId, trajectoryAnalysis]);
 
   // ---------------------------------------------------------------------------
   // Analysis-stage clip from esmini CSV + clip_conditions.yaml
@@ -1401,11 +1416,9 @@ const Replayer = () => {
             dispatch(interactionSlice.actions.record(panelName + ".camera"));
           });
         }
-        appData.nViewers = Object.keys(flatViewers).length;
         setViewers(newViewers);
       } else {
         console.log("MAIN INIT APP SELECT");
-        appData.nViewers = 1;
         if (containerRef.current == null || canvasRef.current == null) {
           return;
         }
@@ -1473,21 +1486,21 @@ const Replayer = () => {
   }, [canvasLayoutKey, useClusterCanvases, timeOrS]);
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
-      if (event.code === "Space") {
-        console.log("PRESS SPACE");
-        dispatch(batchSlice.actions.setClipPaused(!appData.paused));
-        dispatch(
-          interactionSlice.actions.record(
-            panelName + (appData.paused ? ".pause" : ".resume"),
-          ),
-        );
-      }
+      if (event.code !== "Space" || event.repeat || event.defaultPrevented ||
+        chat.open || askMenu || timeOrS !== "time" ||
+        (event.target instanceof Element && event.target.closest(
+          'input, textarea, select, button, [contenteditable], [role="combobox"], [role="slider"], [role="dialog"]',
+        ))) return;
+      event.preventDefault();
+      const paused = !store.getState().batch.clipPaused;
+      dispatch(batchSlice.actions.setClipPaused(paused));
+      dispatch(interactionSlice.actions.record(panelName + (paused ? ".pause" : ".resume")));
     };
     window.addEventListener("keydown", handleKeyPress);
     return () => {
       window.removeEventListener("keydown", handleKeyPress);
     };
-  }, [window]);
+  }, [askMenu, chat.open, dispatch, timeOrS]);
 
   useEffect(() => {
     globalStorage.ITRI.trialIdForS =
@@ -1495,17 +1508,7 @@ const Replayer = () => {
   }, [selectedTrialIds, replayerTraceTrialId]);
 
   useEffect(() => {
-    if (
-      viewers == null ||
-      trajectories == null ||
-      timeSliderRef.current == null ||
-      timeTypographyRef == null
-      // mfpca == null
-    ) {
-      console.log("RETURN REPLAYER");
-      console.log(trajectories);
-      return;
-    }
+    if (viewers == null || trajectories == null) return;
     console.log("DRAW AGENTS");
 
     let trials: Trial[] = batchTrials;
@@ -1524,7 +1527,6 @@ const Replayer = () => {
       tail: [],
     };
 
-    let newTimeMax = 0;
     for (const egoName of Object.keys(viewers)) {
       newViewerData[egoName] = {};
       for (const [viewerName, viewer] of Object.entries(viewers[egoName])) {
@@ -1631,11 +1633,6 @@ const Replayer = () => {
           if (trajectoryAnalysis != null && clusteringResult?.[egoName] != null && label == null) {
             continue;
           }
-
-          newTimeMax = Math.max(
-            newTimeMax,
-            trajectory["time"][trajectory["time"].length - 1],
-          );
 
           if (
             // !isBaseline &&
@@ -1797,8 +1794,6 @@ const Replayer = () => {
           }
         }
 
-        appData.timeMax = newTimeMax;
-
         const applyCameraFollow = (
           time: number | null,
           sRatio: number | null,
@@ -1841,28 +1836,15 @@ const Replayer = () => {
         applyCameraFollow(0, null, { setInitialOrientation: true });
         viewport.setZoom(5);
 
-        const update = (ticker: Ticker, advanceTime = true) => {
-          if (timeOrS === "s") {
-            return;
-          }
-
-          let lastTime =
-            egoName + viewerName in appData.lastTime
-              ? appData.lastTime[egoName + viewerName]
-              : null;
-          if (lastTime == null) {
-            appData.lastTime[egoName + viewerName] = 0;
-          }
-
-          lastTime = appData.lastTime[egoName + viewerName];
-
-          const delta = ticker.deltaMS;
-          const time = advanceTime ? lastTime + delta / 1000 : lastTime;
+        const update = (time: number, selectedTrial: string | null) => {
           const agentsData = newViewerData[egoName][viewerName].agentsData;
-          let i = 0;
+          let selectedPoseDrawn = false;
           for (const [trialId, trialAgents] of Object.entries(agentsData)) {
             for (const [agentName, agent] of Object.entries(trialAgents)) {
               const agentUpdatedPosition = agent.getPositionAtTime(time);
+              if (trialId === selectedTrial && agentName === "Ego" && agentUpdatedPosition) {
+                selectedPoseDrawn = true;
+              }
               agent.graphics.position.set(
                 agentUpdatedPosition?.x ?? 10000,
                 agentUpdatedPosition?.y ?? 10000,
@@ -1877,39 +1859,32 @@ const Replayer = () => {
                 agent.sprite.rotation = (agentUpdatedPosition?.yaw ?? 0) + 3.14;
               }
             }
-            i++;
           }
 
           applyCameraFollow(time, null);
-
-          if (timeTypographyRef.current) {
-            timeTypographyRef.current.innerText = time.toFixed(3);
-            if (batchId) recordReplayerTime(batchId, time);
-          }
-          if (timeSliderRef.current) {
-            const inputElement = timeSliderRef.current.querySelector("input");
-            if (inputElement) {
-              inputElement.value = ((time / appData.timeMax) * 100).toString();
-              inputElement.dispatchEvent(timeSliderUpdateEvent);
-            }
-          }
-
-          appData.lastTime[egoName + viewerName] = time;
+          return selectedPoseDrawn;
         };
-        const tick = (ticker: Ticker) => {
-          if (
-            timeOrS === "time" &&
-            appData.manualTimeChanged < appData.nViewers
-          ) {
-            appData.lastTime[egoName + viewerName] = appData.manualTimeOverride;
-            appData.manualTimeChanged += 1;
-            // Render the requested event time exactly. Advancing by one ticker
-            // frame here caused clicks at t to display t + ~0.017 seconds.
-            update(ticker, false);
-          } else if (!appData.paused) {
-            update(ticker);
+        let drawnTime: number | null = null;
+        let drawnRevision = -1;
+        const tick = () => {
+          if (timeOrS !== "time") return;
+          const batch = store.getState().batch;
+          const seconds = advanceReplayClock(
+            playback.current, performance.now(), batch.clipPaused,
+            batch.clipSeekRevision, batch.clipTimeManualOverride ?? 0,
+          );
+          if (drawnTime === seconds && drawnRevision === batch.clipSeekRevision) return;
+          drawnTime = seconds;
+          drawnRevision = batch.clipSeekRevision;
+          const selected = batch.selectedTrialIds.value;
+          const trialId = selected.length === 1 ? String(selected[0]) : null;
+          const poseDrawn = update(seconds, trialId);
+          if (batchId) {
+            recordReplayerTime(batchId, seconds);
+            if (trialId && poseDrawn) recordDrawnReplayFrame({ batchId, egoName, trialId, seconds, revision: drawnRevision });
           }
         };
+        app.canvas.dataset.replayerEgo = egoName;
         app.ticker.add(tick);
 
         newViewerData[egoName][viewerName].tick = tick;
@@ -1954,8 +1929,8 @@ const Replayer = () => {
   }, [
     trajectories,
     viewers,
-    timeSliderRef.current,
-    timeTypographyRef.current,
+    timeOrS,
+    batchId,
     showFullTimeline,
     clusteringResult,
     clusterInfo,
@@ -2133,7 +2108,7 @@ const Replayer = () => {
             label.position.set(x + 8, y + 7);
             label.hitArea = new Rectangle(-8, -7, w, h);
             if (first) label.on("pointertap", () => {
-              if (batchId) recordReplayerActor({ batchId, run: document.run, trialId: String(document.trial_id), trackId: String(first.actor.track_id) });
+              if (batchId) recordReplayerActor({ batchId, egoName, run: document.run, trialId: String(document.trial_id), trackId: String(first.actor.track_id) });
               setSelectedAnnotation({
                 ...first, evidenceUrl: document.evidenceUrl, capability: document.capability, visibility: document.visibility,
               });
@@ -2155,9 +2130,7 @@ const Replayer = () => {
   useEffect(() => {
     if (viewerData == null || viewers == null || timeOrS !== "time") return;
     if (!clipTimePaused) return;
-    const time = appData.lastTime
-      ? Object.values(appData.lastTime)[0] ?? clipTimeManualOverride ?? 0
-      : clipTimeManualOverride ?? 0;
+    const time = currentPlayhead();
     for (const egoName of Object.keys(viewerData)) {
       for (const viewerName of Object.keys(viewerData[egoName])) {
         const agentsData = viewerData[egoName][viewerName].agentsData;
@@ -2176,9 +2149,7 @@ const Replayer = () => {
         if (focusId == null) continue;
         const egoAgent = agentsData[focusId]?.["Ego"];
         if (egoAgent == null) continue;
-        const tKey = egoName + viewerName;
-        const t = appData.lastTime[tKey] ?? time;
-        const pos = egoAgent.getPositionAtTime(t);
+        const pos = egoAgent.getPositionAtTime(time);
         if (pos?.x == null || pos?.y == null) continue;
         viewer.sceneNode.pivot.set(pos.x, pos.y);
         viewer.sceneNode.position.set(0, 0);
@@ -2553,6 +2524,14 @@ const Replayer = () => {
     <Stack
       component="div"
       ref={containerRef}
+      onContextMenu={(event) => {
+        if (!(event.target instanceof HTMLCanvasElement)) return;
+        const prompt = captureReplayPrompt(event.target.dataset.replayerEgo);
+        if (!prompt) return;
+        event.preventDefault();
+        dispatch(batchSlice.actions.setClipPaused(true));
+        setAskMenu({ left: event.clientX, top: event.clientY, prompt });
+      }}
       sx={{ width: "100%", height: "100%", overflow: "hidden" }}
       onMouseEnter={() => {
         if (!trajectoryAnalysis) {
@@ -2568,8 +2547,33 @@ const Replayer = () => {
       }}
     >
       {canvases}
+      {motionCoverage.length > 0 && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 1 }}>
+          {motionCoverage.join(" ")}
+        </Typography>
+      )}
+      <Menu open={askMenu !== null} onClose={() => setAskMenu(null)} anchorReference="anchorPosition"
+        anchorPosition={askMenu ?? undefined}>
+        <MenuItem onClick={() => {
+          if (!askMenu) return;
+          chat.setReplayerPrompt(askMenu.prompt);
+          chat.setOpen(true);
+          setAskMenu(null);
+        }}>Ask about this moment</MenuItem>
+      </Menu>
 
       <Stack direction="row" gap={1} sx={{ px: 1, flexShrink: 0 }}>
+        {timeOrS === "time" && (
+          <Button size="small" startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
+            onClick={() => dispatch(batchSlice.actions.setClipPaused(!store.getState().batch.clipPaused))}>
+            {clipTimePaused ? "Play" : "Pause"}
+          </Button>
+        )}
+        <Button size="small" onClick={() => {
+          dispatch(batchSlice.actions.setClipPaused(true));
+          chat.setReplayerPrompt(captureReplayPrompt());
+          chat.setOpen(true);
+        }}>Ask about this moment</Button>
         <ToggleButton size="small" value="actor-cards" selected={showActorCards}
           onChange={() => setShowActorCards((visible) => !visible)}>Vehicle cards</ToggleButton>
         {showActorCards && <ToggleButtonGroup size="small" exclusive value={actorCardSide}
@@ -2604,30 +2608,21 @@ const Replayer = () => {
         />
         <Box sx={{ position: "relative", width: "99%", minHeight: 28 }}>
           <Slider
-            ref={timeSliderRef}
-            // size="small"
-            defaultValue={0}
+            aria-label={timeOrS === "time" ? "Replay time" : "Replay distance"}
+            value={timeOrS === "time"
+              ? (timelineMaxSec > 0 ? Math.min(100, (displayTimeSec / timelineMaxSec) * 100) : 0)
+              : sliderSRatio * 100}
             sx={{ width: "100%", p: 0 }}
             step={0.001}
             max={100}
-            onChange={(event: any, value) => {
+            onChange={(_, value) => {
+              if (typeof value !== "number") return;
               if (timeOrS === "time") {
-                const message = event.detail?.message;
-                if (message !== "auto-updated") {
-                  dispatch(
-                    interactionSlice.actions.record(panelName + ".time_slider"),
-                  );
-                  dispatch(
-                    batchSlice.actions.setClipTimeManualOverride(
-                      ((value as number) / 100) * appData.timeMax,
-                      // (mfpca?.durationIndices != null && !showFullTimeline
-                      //   ? clusteringDuration + afterClusteringDuration
-                      //   : appData.timeMax),
-                    ),
-                  );
-                }
+                if (timelineMaxSec <= 0) return;
+                dispatch(interactionSlice.actions.record(panelName + ".time_slider"));
+                seekTo((value / 100) * timelineMaxSec);
               } else {
-                setSliderSRatio((value as number) / 100);
+                setSliderSRatio(value / 100);
               }
             }}
           />
@@ -2650,12 +2645,7 @@ const Replayer = () => {
                     component="button"
                     type="button"
                     aria-label={`Jump to ${marker.t.toFixed(2)} seconds`}
-                    onClick={() => {
-                      dispatch(batchSlice.actions.setClipPaused(true));
-                      dispatch(
-                        batchSlice.actions.setClipTimeManualOverride(marker.t),
-                      );
-                    }}
+                    onClick={() => seekTo(marker.t)}
                     sx={{
                       position: "absolute",
                       left: `${Math.min(
@@ -2691,26 +2681,12 @@ const Replayer = () => {
         <Stack direction="row" alignItems="center" sx={{ width: "100%", pr: 1 }}>
           {timeOrS === "time" ? (
             <>
-              <IconButton
-                // size="small"
-                sx={{ fontSize: "40px" }}
-                onClick={() => {
-                  dispatch(batchSlice.actions.setClipPaused(!appData.paused));
-                }}
-              >
-                {clipTimePaused ? (
-                  <PlayArrow sx={{ fontSize: "30px" }} />
-                ) : (
-                  <Stop sx={{ fontSize: "30px" }} />
-                )}
-              </IconButton>
               <Typography
                 fontWeight="bold"
-                ref={timeTypographyRef}
                 id="clip-time-typography"
                 sx={{ pl: 0.5, fontSize: "20px", flexGrow: 1 }}
               >
-                0
+                {displayTimeSec.toFixed(3)}
               </Typography>
             </>
           ) : (
@@ -2882,13 +2858,6 @@ function interpolateLinear(
 }
 
 type Position = { x: number; y: number; yaw: number; s_ratio: number };
-
-const timeSliderUpdateEvent = new CustomEvent("input", {
-  bubbles: true,
-  detail: {
-    message: "auto-updated",
-  },
-});
 
 function getPositionAtTime(
   t: number,

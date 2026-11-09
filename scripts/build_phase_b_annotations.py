@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Backfill Phase-B annotation artifacts for existing cluster medoids.
 
-This writes only ``processed/action_annotations.yaml`` beside existing
-``action.yaml`` files. It does not call Payload, run a simulator, or overwrite
-action/capability/visibility artifacts.
+This publishes ``processed/action_annotations.yaml`` beside existing
+``action.yaml`` files and updates their manifest index. It does not call
+Payload, run a simulator, or overwrite action/capability/visibility artifacts.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ if str(ANALYZER) not in sys.path:
     sys.path.insert(0, str(ANALYZER))
 
 from action_annotations import build_action_annotations, index_run_annotations, save_action_annotations
+from cluster_paths import atomic_text_output
 
 
 def main() -> int:
@@ -62,7 +63,8 @@ def main() -> int:
             except (OSError, ValueError, yaml.YAMLError) as exc:
                 print(f"skip {action_path}: {exc}")
         index_run_annotations(run_dir, manifest)
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        with atomic_text_output(manifest_path) as output:
+            output.write(json.dumps(manifest, indent=2) + "\n")
     print(f"Phase-B annotations written: {written}")
     return 0
 

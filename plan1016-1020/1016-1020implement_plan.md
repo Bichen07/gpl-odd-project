@@ -4,7 +4,7 @@
 
 This is the single delivery plan for the 27 requirements in [the meeting record](1016-1020meeting.md). It incorporates the feasibility audit, research decisions, and phase gates from the [historical meeting plan](1016-1020meeting_plan.md). The meeting record remains the requirement authority.
 
-**Current position (2026-11-09)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) was accepted by the user. [Phase C](PhaseC.md) passed its state, scope, citation, and no-execution checks. [Phase D](PhaseD.md) is next. Follow §1.3 for sequence and §16 for phase gates.
+**Current position (2026-11-10)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) was accepted by the user. [Phase C](PhaseC.md) passed its state and scope checks. [Phase D](PhaseD.md) passed its verification and the user accepted the lab execution policy. The user approved the first [Phase E](PhaseE.md) archetype and fields. Follow §16 for phase gates.
 
 **Analyst workflow** · Explore trials in Heatmap, Parameter Space, and Projection Space (existing) → inspect actor actions and capability limits in Replayer (A/B) → ask evidence-grounded questions (C) → approve bounded actions (D) → compare scenario families in native and explicitly aligned spaces (E) → evaluate the full workflow and add voice (F). Archived motion supports deterministic replay today. Stronger perception and avoidability findings require run-bound evidence, as described in §5.
 
@@ -351,6 +351,32 @@ This is both more reproducible and safer than asking a VLM to infer driving beha
 
 ## 3. Common artifact and prompt contracts
 
+### 3.0 Save identity and artifact ownership
+
+The Dashboard lists **Case Study 3 · Archived demo** for Batch 8, with its source and run shown on the row. The archived demo loads `data/paper_casestudies/case3/casestudy3.zip` for analysis, `trajectories-249.zip` for replay motion, and the checked-out run's `clustering/selectedClusteringResult.json` for the selected configuration. The documented `lab_casestudy3.fixture.zip` UI alias now resolves through the single visible demo entry. Payload saves retain their own document identity. For a Payload file such as `lab_casestudy3-3.zip`, establish equivalence by comparing ZIP entries, selection, batch, and referenced motion/heatmap artifacts before considering any merge or migration.
+
+The first audit downloaded Payload documents 208 and 210. Both share the local archive's ITRI trial list and all 488 full-mode clustering entries. The demo selects entry 415 explicitly. The uploaded ZIPs have no saved selection, and they reference legacy motion and heatmap URLs. The picker groups 210 under **Show cached copies**, loads it preferentially when opening 208, and retries 208 if the cache fails to download or parse. See [Phase B's hash inventory](PhaseB.md#save-identity-audit).
+
+The old motion and heatmap ZIPs matched the local copies by SHA-256. Replayer can resolve the exact audited motion reference for Batch 8 ITRI saves 208/210 to the verified local ZIP without rewriting the save. The local route enforces the audited motion hash. A separate audit matched all eight pairs of full-heatmap PNGs by hash. The local demo stays independently usable for replay, and its fixed clustering selection stays explicit.
+
+| Layer | Owner and storage | Consumers and identity |
+| --- | --- | --- |
+| Archived demo inputs | Repository-side `data/paper_casestudies/case3/` and the selected run's clustering JSON | Read-only Dashboard route with fixed artifact names. Preserve the original analysis and motion ZIPs. |
+| User saves | Payload Documents linked from the batch. `trajectories.json` plus optional `selected.json` | Shared archive reader supports older ZIP entry names and direct JSON. An existing uniqueness derivative remains readable. New derivatives retain the source's saved selection when present. |
+| Run evidence | `results/batch<id>/<run>/manifest.json`, `clusterN/raw/`, `clusterN/processed/`, and trial directories | Use the manifest's batch/run/cluster/trial identity and recorded hashes. Evidence includes trajectory, capability, action and annotation artifacts. Incomplete archive coverage stays explicit. |
+| Generated explanations and comparisons | Run-scoped `clusterN/output/`, `odd/output/`, and comparison outputs | Treat generated narratives as explanations. Keep legacy medoid readers through the migration and verify hashes and source identity independently. |
+| User interactions | Run-scoped `conversation_log/` | Store question, answer, scope, and supplied context in the shared conversation history. Phase D durable approval audit has a separate policy and lifecycle. |
+
+When changing a format or path, inventory readers and writers, test the oldest supported save and the current format, and record the migration and rollback gate in the phase record. Verify actual browser playback against an archived trajectory. A paused regression check must first show the simulation clock advancing, then show that it stays fixed when paused.
+
+Replayer keeps a shared per-component clock for the canvases, timeline and context capture. Redux records pause, the latest seek target and a revision that changes even when the target is repeated. Scrubbing or choosing a marker pauses first. Replacing the active saved analysis resets time to zero and clears the prior actor evidence selection.
+
+Publish each annotation and manifest by atomic file replacement. Index a medoid annotation only after its schema and trial identity validate. Readers still check the indexed SHA-256, so a concurrent read between annotation publication and the corresponding manifest update can report unavailable evidence and retry. Atomic file publication does not make a whole run rebuild transactional.
+
+The rounded silhouette directory is a lookup name. The Analyzer full build now locks the destination and compares its existing clustering snapshot, batch, medoid selection, and trajectory mapping before writing. New manifests index the clustering snapshot's relative path and SHA-256. Legacy manifests remain readable and are checked against their actual snapshot. Equivalent rebuilds preserve the snapshot bytes. When a different configuration would land at the same path, pass `--output-variant NAME` to write under `results/variants/<batch>/<name>/<run>/`. An explicit `--from-run` path to a variant retains that variant when no alternative is provided. Variants are CLI artifacts addressed by their explicit directory, with local-only capability cards. The standard Dashboard picker still resolves the canonical `results/batch<id>/` tree. The build lock coordinates full dataset builds on the same host. Other writers and whole-run transactionality require their own verification.
+
+The Dashboard status and analysis configuration readers, Replayer evidence, selected-evidence chat, ODD export, and split analysis enforce a published clustering fingerprint before using the snapshot. The archived demo also pins its exact clustering bytes. The clustering picker compares full trial assignments when available before attaching analysis to a selected save. Legacy packs without a fingerprint use their existing snapshot and medoid/task checks, and the UI warns about a run with a failed integrity check.
+
 ### 3.1 `action_annotations.yaml` — proposed schema
 
 The implementation uses the versioned DTO in `action_annotation_schema.py` and
@@ -408,23 +434,23 @@ Rules:
 
 ### 3.2 `analysis_state/v1` — Dashboard semantic contract
 
-The Dashboard builds canonical JSON from Redux, hashes it, and passes it to the server. It is a description of the user-visible analytical state, not an unbounded copy of application data.
+The Dashboard captures the selected run and visible analytical state. The server validates and canonicalizes this request, then computes its SHA-256. The batch, Ego and run identify the artifact namespace.
 
 ```json
 {
-  "schema_version": "analysis-state/v1",
-  "batch_id": 12,
-  "view": {"kind": "replayer", "encodings": ["actor_position", "action_annotation"]},
-  "selection": {"trial_ids": [381], "cluster_ids": [4], "actor_ids": ["ego", "vehicle_3"]},
-  "filters": [{"key": "collision", "operator": "=", "value": true}],
-  "time": {"seconds": 12.6, "window_seconds": [10.0, 15.0]},
-  "units": {"speed": "m/s", "acceleration": "m/s^2"},
-  "visible_evidence": ["action_annotations.yaml#ego-braking-001"],
-  "available_operations": ["describe_current_view", "get_trial_evidence", "propose_navigation"],
-  "limitations": ["first_perception_unavailable"],
-  "state_hash": "sha256:..."
+  "version": "analysis_state/v1",
+  "batchId": "8",
+  "egoName": "ITRI",
+  "run": "3_cluster_s=0.8032",
+  "selection": {"trialIds": ["8026"], "total": 1},
+  "filter": {"matchingTrialCount": 3869},
+  "replayer": {"mode": "time", "seconds": 9.7, "paused": true},
+  "actor": {"trialId": "8026", "trackId": "1"},
+  "view": {"grouping": "interaction-cluster", "metricId": null, "fullHeatmap": false}
 }
 ```
+
+Requests from older clients without `egoName` resolve to ITRI. Explicit non-ITRI requests require matching state and use only their own result directory. Units and limitations are supplied by the glossary and retrieved artifacts.
 
 ### 3.3 LLM evidence bundle and response contract
 
@@ -738,28 +764,56 @@ RSS is useful as a formal, parameterized engineering safety framework for safe d
 | Tool | Inputs | Result | Permission |
 | --- | --- | --- | --- |
 | `describe_current_view` | `analysis_state/v1` | view/filter/selection/glossary explanation | read-only |
-| `get_trial_evidence` | registered `trial_id` | action, card, collision, artifact citations | read-only |
+| `get_trial_evidence` | registered `trial_id` | action, card, collision timeline, and a separately labelled assumption comparison with artifact citations | read-only |
 | `summarize_selection` | selected registered trial IDs | aggregate, cited values/missingness | read-only |
 | `compare_scenario_archetypes` | registered archetype IDs | canonical values + non-comparability | read-only |
 | `search_run_artifacts` | typed artifact query | registered current-run artifact refs | read-only |
 | `propose_navigation` | desired state | human-readable proposed state change | proposal only |
 | `propose_analysis` | registered method and inputs | cost/time/outputs/assumptions | proposal only |
-| `run_analysis`, `apply_navigation`, `export_report` | approved `plan_id` | bounded result | explicit current confirmation |
+| `propose_evidence_report` | one to eight selected trials and their indexed sources | Markdown digest and source fingerprints | proposal only |
+| `apply_navigation`, local evidence `export_report` | matching browser-bound approval grant | seek result or Markdown download | explicit current confirmation |
+| `run_analysis` | exact indexed collision/conflict marker and a matching approval grant | bounded collision-window job and same-session result lookup | explicit current confirmation |
+
+The current Dashboard dispatches local inspection and proposal tools in TypeScript with fixed tool names and validated run context. The selection summary reads the run's all-trials export. The artifact catalogue is limited to that export, the native boundary export, and the ODD briefing. The trial overview combines indexed annotations and matched capability and visibility cards. These tools cite source hashes and use zero model calls. Cross-scenario results depend on Phase E's verified archetype inputs.
+
+The assumption comparison is an explicit follow-up to the trial overview. It reads the matched Phase A sensitivity profile and displays the archived stopping distances with assumed delay and braking inputs. The capability citation carries the sources and rationale. The separate evidence overview retains the primary verdict and missingness fields. This path reads existing results and does not recalculate vehicle dynamics.
+
+The collision timeline groups derived collision and conflict annotations at the same timestamp and cites the matching indexed file. A jump suggestion is a separate preview request. Confirmation binds the exact marker, active save and Ego. Q&A history, evidence links and Replayer confirmation resolve the same Ego-specific directory. A missing named-Ego run returns unavailable, even when the default Ego has a run with the same label.
+
+The existing manual Dashboard export and CLI now write the same Ego-specific layout. The Dashboard chooses one Ego's parameter tree, clustering and trials. The CLI infers the Ego from the directory and rejects an explicit or manifest mismatch. New boundary and all-trials files include `ego_name`, and legacy reads stay scoped to the selected directory. Boundary JSON goes to `odd/output/`, all trials to `odd/input/`, and snapshots to `odd/snapshots/`. This is the existing manual native-run export path. Agent report export remains subject to a separate approval policy.
 
 ### 6.3 Implementation steps and files
 
-1. Add `app/llm_pipeline/python/llm_pipeline/agent_schemas.py`: strict schemas for scope, citations, tool request/result, plan, approval, and response card.
-2. Add `agent_tools.py`: implementations only for the catalogue above; use registered batch/run/trial/artifact IDs, never raw paths.
-3. Add `agent_policy.py`: allow-list, request identity, state/evidence hash, rate/cost/time limits, output-size bounds, and denial reason.
-4. Add `agent_audit.py`: append immutable structured records for intent, normalized args, evidence/state hashes, result refs, approval, provider/model, latency, usage/cost estimate, and final citations. Secrets are never written.
-5. Add `agent_router.py` before drafting with `odd_chat.py`; it can ask the LLM for a schema-valid proposal, but policy validation happens in application code.
-6. Add Dashboard server routes: `app/dashboard/src/app/api/analysis-agent/route.ts`, `approve/route.ts`, and `jobs/[id]/route.ts`.
-7. Add ChatDrawer proposal cards showing purpose, inputs, assumptions, outputs, affected view, predicted cost/time, and Approve/Edit/Reject. A user rejection must cause no state change.
+1. Validate Phase C state and dispatch the fixed tool catalogue in Dashboard TypeScript. `api/odd-chat/agentPreview.ts` handles typed, server-selected previews. `agentEvidence.ts` and `selectedEvidence.ts` read registered artifacts within the exact run.
+2. Enforce the shared lab approval policy in `api/_lib/labApproval.ts`. Bind action, browser, save revision, target and verified source hash. Reject extra arguments and unregistered operations. Approval POST bodies are limited to 16 KiB and each process allows 24 approval requests per minute per browser and action. Each confirmation has five seconds to reach its publication check.
+3. Use dedicated `/api/replayer-navigation`, `/api/evidence-report`, and `/api/collision-window` routes. Each exposes only the inputs for its approved action. Collision-window results have a same-session status lookup.
+4. Keep typed conversation cards for preview, review, confirm and cancel. Audit files record the verified action and result or observation. The approved handlers are deterministic and make zero model calls. Arbitrary model tool selection and shared-server execution would require separate design and approval.
+
+#### First executable slice — Replayer marker navigation
+
+The current Dashboard has no active user-auth middleware. The first slice therefore uses an explicitly enabled lab-session boundary and limits the operation to the initiating browser's Replayer. Before enabling the feature on a shared deployment, select an authenticated identity boundary. Confirm the proposed policy in [PhaseD.md](PhaseD.md).
+
+The approved implementation verifies exact collision/conflict event timestamps and exposes a read-only preview plus an explicit review and confirmation control on the opt-in loopback Dashboard. The server-only approval core signs grants and uses one journal file per nonce to combine atomic consumption with the initial audit record. Use a private durable journal directory with hard-link and directory sync support shared by all approving processes. Confirm requests prune both journal record types after seven days. Browser state is checked again after confirmation, before dispatching the local seek. The browser acknowledges the exact seek revision only after drawing the selected Ego pose. The server then appends a separate immutable `browser_seek_observed` record linked to the consumed approval. The acknowledgement is browser-reported playback evidence.
+
+1. Resolve a target marker from the active manifest/run and verified annotation. Normalize the proposal to batch, run, trial, marker time in seconds, evidence hash, state hash, and a single server-selected action. Changing the save, trial, or target requires a new proposal.
+2. Bind approval to a server-generated session identity, exact proposal digest, expiry, and one-use nonce. Require a same-origin confirmation request. Consume the nonce atomically before returning a typed navigation result, and reject unavailable storage, mismatched state, replay, and expired tokens.
+3. In the browser, compare the active Dashboard state again immediately before applying the result. Dispatch only the existing pause and seek actions. Report a cancelled or changed view without applying it.
+4. Store a bounded structured execution trace with request ID, hashed session identifier, normalized target, relevant hashes, outcome, and timestamps. Keep retention separate from conversation storage and verify expiry. Test double submission, same-browser success, different-browser denial, stale selection/run, invalid marker, expiry, and a failed audit write.
+
+#### First analysis job — collision window
+
+The preview accepts one selected trial and an exact indexed derived collision or conflict timestamp. Its review window starts two seconds before the marker, clamped at zero, and ends two seconds after it. The preview reads the annotation index and reports the SHA-256. It does not compute the final result.
+
+The approved job clips derived motion intervals to the window and groups indexed event markers by timestamp. Coverage for each actor uses the union of its valid motion intervals so overlapping annotations cannot double-count time. The uncovered portion is reported as unknown. An actor with only event markers has no motion coverage. The review window can extend beyond available trajectory evidence. It establishes neither detection time nor avoidability.
+
+The lab-only `/api/collision-window` endpoint reviews and confirms the exact batch, Ego, run, trial, save revision, marker, fixed window and annotation SHA-256. It rechecks the source on confirmation. A single atomic result and audit record binds the job ID, result SHA-256 and issuing browser. Grants are one-use and expire after 60 seconds. Computation is synchronous, bounded to one source and at most 4,096 rows and 128 KiB of result JSON, and costs zero model calls. The seven-day result lookup checks the same session and fingerprint. The tab stores the opaque job ID in session storage for retrieval after reload.
 
 ### 6.4 Expected outcome and acceptance evidence
 
+The approved local report is a separate action from navigation. `Export evidence report` previews a deterministic Markdown summary for one to eight selected trials, with at least one verified indexed artifact. Selected trials without indexed evidence appear as unavailable. Review and confirm use the same lab-only boundary and independently bind the initiating browser, save revision, selection and Markdown SHA-256. Confirmation re-reads the sources, atomically records the one-use authorization and returns the bytes to the browser for local download. The seven-day audit contains the result and source hashes. A download authorization is distinct from successful saving on the laptop.
+
 - Unknown tool, raw file path, shell request, arbitrary URL, stale state hash, expired approval, changed arguments, over-budget request, and unauthorized user fail before execution.
-- Every successful call has a complete audit record linked to result artifacts.
+- The approved seek has separate audit records for grant consumption and browser-reported playback. Other executable operations require their own approved policy and audit evidence.
 - Read-only answers can proceed without confirmation; any state/job/export action remains pending until a fresh server-checked confirmation.
 - An analyst can replay why an action was proposed, which data it used, what it did, and what it returned.
 
@@ -860,6 +914,8 @@ Measure schema-validity, citation precision/recall, unsupported-claim rate, phys
 6. Add an Analyzer read endpoint/tool result and linked Dashboard native/canonical panels under Parameter Space.
 
 ### 9.3 Dashboard behaviour and acceptance evidence
+
+The local input audit in [PhaseE.md](PhaseE.md) provides two initial fixtures. Batch 8 reruns use one cohort and should exercise the duplicate-cohort guard. Batch 8 versus Batch 9 uses the same scenario template but disjoint sampled speed ranges and should exercise the missing-common-support guard. Case Study 1 supplies a different template, with a unit conflict to resolve before inclusion.
 
 - Native mode shows the original scenario family, dimensions, metric, coverage, and exploratory label.
 - Comparison mode shows only compatible canonical features; non-comparable dimensions, actor-count mismatch, units, and missingness are explicit.

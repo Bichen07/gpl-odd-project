@@ -82,3 +82,15 @@ def test_persistence_requires_an_api_key(monkeypatch, tmp_path: Path):
         persist_capability_card(
             "trial-42", path, payload_api="http://payload:3020", payload_api_key=""
         )
+
+
+def test_variant_card_cannot_replace_payload_reference(monkeypatch, tmp_path: Path):
+    canonical = _card_path(monkeypatch, tmp_path)
+    variant = capability_persistence.RESULTS_DIR / "variants/batch9/alternative/run/cluster0/processed/capability.yaml"
+    variant.parent.mkdir(parents=True)
+    variant.write_bytes(canonical.read_bytes())
+    with pytest.raises(CapabilityArtifactPersistenceError, match="isolated output variants"):
+        persist_capability_card(
+            "trial-42", variant, payload_api="http://payload:3020", payload_api_key="test-key",
+            request_patch=lambda *_args, **_kwargs: pytest.fail("variant tried to write to Payload"),
+        )

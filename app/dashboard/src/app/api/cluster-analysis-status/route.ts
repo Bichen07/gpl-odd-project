@@ -7,8 +7,9 @@ import {
   resolveHighlightSubdir,
 } from "../_lib/clusterPaths";
 import { metaFromYamlPath } from "../_lib/readYaml";
-import { runSourceDir, runSourcePath } from "../_lib/runArtifactPaths";
+import { runSourceDir } from "../_lib/runArtifactPaths";
 import { resolveResultsBatchDir, resultsBatchDirName } from "../_lib/resultsBatchDir";
+import { ClusteringSnapshotError, readClusteringSnapshot, snapshotTrialLabels } from "../_lib/clusteringSnapshot";
 
 /**
  * GET /api/cluster-analysis-status?batchId=2
@@ -83,6 +84,7 @@ type FolderStatus = {
   parameter_space_pairs: ParamBoundaryPair[];
   /** HDBSCAN task from clustering/selectedClusteringResult.json */
   task: Record<string, unknown> | null;
+  trial_labels: Record<string, string> | null;
   interpretations: Record<
     string,
     {
@@ -201,13 +203,24 @@ export async function GET(req: NextRequest) {
   }
 
   const folders: Record<string, FolderStatus> = {};
+  const integrityErrors: Record<string, string> = {};
 
   for (const entry of fs.readdirSync(batchDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (!/^\d+_cluster/.test(entry.name)) continue;
 
     const runDir = path.join(batchDir, entry.name);
-    const manifest = readJsonSafe(runSourcePath(runDir, ["manifest.json"]));
+    let snapshot: ReturnType<typeof readClusteringSnapshot>;
+    let trialLabels: Record<string, string> | null;
+    try {
+      snapshot = readClusteringSnapshot(runDir);
+      trialLabels = snapshotTrialLabels(snapshot.document);
+    } catch (error) {
+      integrityErrors[entry.name] = error instanceof ClusteringSnapshotError
+        ? error.message : "Could not read the run's clustering snapshot.";
+      continue;
+    }
+    const { manifest, document: savedClustering } = snapshot;
 
     const medoids: Record<string, string> = {};
     const clusters = (manifest?.clusters ?? []) as Array<Record<string, unknown>>;
@@ -263,9 +276,6 @@ export async function GET(req: NextRequest) {
     const icPairInterpretations: FolderStatus["parameter_space_pair_interpretations"] = {};
     let hasAnalysis = false;
 
-    const savedClustering = readJsonSafe(
-      runSourcePath(runDir, ["clustering", "selectedClusteringResult.json"]),
-    );
     const savedTask =
       (savedClustering?.task as Record<string, unknown> | undefined) ?? null;
 
@@ -434,6 +444,7 @@ export async function GET(req: NextRequest) {
       param_boundary_trials: paramBoundaryTrials,
       parameter_space_pairs: paramBoundaryPairs,
       task: savedTask,
+      trial_labels: trialLabels,
       interpretations,
       parameter_space_pair_interpretations: icPairInterpretations,
     };
@@ -441,6 +452,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     folders,
+    integrityErrors,
     resultsDir: resultsBatchDirName(batchId, egoName),
   });
 }

@@ -24,11 +24,13 @@ def capability_artifact_metadata(path: str | Path) -> Dict[str, str]:
     candidate = Path(path).resolve()
     root = RESULTS_DIR.resolve()
     try:
-        candidate.relative_to(root)
+        relative = candidate.relative_to(root)
     except ValueError as exc:
         raise CapabilityArtifactPersistenceError(
             "capability card must be located below results/"
         ) from exc
+    if relative.parts[:1] == ("variants",):
+        raise CapabilityArtifactPersistenceError("isolated output variants cannot replace a canonical capability card")
     if candidate.name != "capability.yaml" or not candidate.is_file():
         raise CapabilityArtifactPersistenceError(
             "canonical capability artifact must be an existing capability.yaml"

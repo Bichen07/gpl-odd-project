@@ -1,5 +1,7 @@
 "use client";
 
+import { useAnalysisModel } from "./modelSettings";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -92,8 +94,7 @@ export default function AnalyzeClient({
   const buildLogRef = useRef<HTMLPreElement>(null);
 
   // --- model setup ---
-  const [model, setModel] = useState<string>("gpt-6-luna");
-  const [apiKey, setApiKey] = useState<string>("");
+  const { model, setModel, apiKey, setApiKey } = useAnalysisModel();
   const [temperature, setTemperature] = useState<number>(0.1);
   const [review, setReview] = useState<boolean>(true);
   const [dryRun, setDryRun] = useState<boolean>(false);
@@ -138,7 +139,7 @@ export default function AnalyzeClient({
       setPrompts(cfg.prompts ?? {});
       if (cfg.models?.length) {
         setModels(cfg.models);
-        setModel(cfg.models[0].id);
+
       }
       const sel: Record<number, string[]> = {};
       for (const c of cfg.clusters) {
@@ -176,7 +177,7 @@ export default function AnalyzeClient({
         setPrompts(data.prompts ?? {});
         if (data.models?.length) {
           setModels(data.models);
-          setModel(data.models[0].id);
+
         }
         return;
       }
@@ -213,7 +214,7 @@ export default function AnalyzeClient({
             setPrompts(data.prompts ?? {});
             if (data.models?.length) {
               setModels(data.models);
-              setModel(data.models[0].id);
+
             }
             return;
           }
@@ -851,7 +852,9 @@ export default function AnalyzeClient({
 
       {!stack && activeTab === TAB.ODD_QA && config && (
         <OddQA
-            batchId={batchId}
+          key={`${batchId}|${ego}|${config.folder}`}
+          batchId={batchId}
+          egoName={ego}
           folder={config.folder}
           apiKey={apiKey}
           model={model}

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from hashlib import sha256
+import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +14,11 @@ def find_repo_root(start: Path) -> Path:
         if p.name == "gpl-odd-project":
             return p
     raise RuntimeError(f"Cannot locate gpl-odd-project root from: {start}")
+
+
+def run_batch_identity(run_dir: Path) -> Optional[tuple[int, str]]:
+    match = re.fullmatch(r"batch([0-9]+)(?:_([A-Za-z0-9_-]{1,64}))?", Path(run_dir).resolve().parent.name)
+    return (int(match[1]), match[2] or "ITRI") if match else None
 
 
 def pipeline_root(start: Path) -> Path:
@@ -80,6 +88,30 @@ def run_source_path(run_dir: Path, *parts: str, write: bool = False) -> Path:
     if legacy.exists():
         return legacy
     return direct
+
+
+def read_clustering_snapshot(run_dir: Path) -> Optional[dict]:
+    """Read clustering inputs and enforce the snapshot index when present."""
+    manifest_path = run_source_path(run_dir, "manifest.json")
+    snapshot = run_source_path(run_dir, "clustering", "selectedClusteringResult.json")
+    manifest = json.loads(manifest_path.read_bytes()) if manifest_path.exists() else {}
+    if not isinstance(manifest, dict):
+        raise ValueError("Run manifest is not a JSON object.")
+    indexed = "clustering_snapshot" in manifest
+    index = manifest.get("clustering_snapshot")
+    if not snapshot.exists():
+        if indexed:
+            raise ValueError("Indexed clustering snapshot is missing.")
+        return None
+    data = snapshot.read_bytes()
+    if indexed and (not isinstance(index, dict) or
+                    index.get("path") != snapshot.relative_to(run_dir).as_posix() or
+                    index.get("sha256") != sha256(data).hexdigest()):
+        raise ValueError("Clustering snapshot index or fingerprint does not match.")
+    document = json.loads(data)
+    if not isinstance(document, dict):
+        raise ValueError("Clustering snapshot is not a JSON object.")
+    return document
 
 
 def run_artifact_path(

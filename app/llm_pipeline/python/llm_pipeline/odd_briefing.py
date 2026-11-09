@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from .paths import run_artifact_path, run_source_dir
+from .paths import run_artifact_path, run_batch_identity, run_source_dir
 
 BRIEFING_FILENAME = "odd_chat_briefing.json"
 
@@ -88,6 +88,7 @@ def _truncate(text: Optional[str], max_chars: int = 320) -> Optional[str]:
 def build_briefing(run_dir: Path) -> Dict[str, Any]:
     run_dir = Path(run_dir)
     folder = run_dir.name
+    batch_identity = run_batch_identity(run_dir)
     m = re.match(r"(\d+)_cluster_s=([-0-9.]+)", folder)
     k = int(m.group(1)) if m else None
     silhouette = float(m.group(2)) if m else None
@@ -194,7 +195,8 @@ def build_briefing(run_dir: Path) -> Dict[str, Any]:
     doc = {
         "generated_at": _now_iso(),
         "run": {
-            "batch_id": _batch_id_from_run_dir(run_dir),
+            "batch_id": batch_identity[0] if batch_identity else None,
+            "ego_name": batch_identity[1] if batch_identity else None,
             "folder": folder,
             "k": k,
             "silhouette": silhouette,
@@ -211,11 +213,6 @@ def build_briefing(run_dir: Path) -> Dict[str, Any]:
     out_path = run_artifact_path(run_dir, "odd_briefing", write=True)
     out_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return doc
-
-
-def _batch_id_from_run_dir(run_dir: Path) -> Optional[int]:
-    m = re.match(r"batch(\d+)$", run_dir.resolve().parent.name)
-    return int(m.group(1)) if m else None
 
 
 def _harvest_open_questions(run_dir: Path) -> List[str]:

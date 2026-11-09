@@ -3,6 +3,7 @@ import {
   useAppSelector,
 } from "@/app/batch/[id]/_tabs/explore/redux/hooks";
 import {
+  Alert,
   Accordion,
   AccordionDetails,
   AccordionSummary,
@@ -86,6 +87,7 @@ interface AnalysisStatusEntry {
     param_names?: string[];
   }>;
   task: ClusteringTask | null;
+  trial_labels?: Record<string, string> | null;
   interpretations: Record<
     string,
     { cluster_label?: string; ego_perspective_summary?: unknown; motive_summary?: string }
@@ -200,6 +202,7 @@ export default function PerEgoSelection({
   const [analysisStatus, setAnalysisStatus] = useState<
     Record<string, AnalysisStatusEntry>
   >({});
+  const [integrityErrors, setIntegrityErrors] = useState<Record<string, string>>({});
 
   const batchId = Array.isArray(routeParams?.id)
     ? routeParams?.id[0]
@@ -222,6 +225,7 @@ export default function PerEgoSelection({
       .then((r) => r.json())
       .then((data) => {
         setAnalysisStatus((data.folders ?? {}) as Record<string, AnalysisStatusEntry>);
+        setIntegrityErrors(data.integrityErrors ?? {});
       })
       .catch(() => {/* best-effort */});
   }, [batchId, egoName]);
@@ -259,6 +263,7 @@ export default function PerEgoSelection({
           st.medoids,
           st.task,
           result.task ?? requestTaskForIndex(index),
+          st.trial_labels,
         )
       ) {
         return null;
@@ -291,6 +296,7 @@ export default function PerEgoSelection({
         st.medoids,
         st.task,
         result.task ?? requestTaskForIndex(index),
+        st.trial_labels,
       );
     },
     [analysisStatus, resultFolderKey, requestTaskForIndex],
@@ -306,6 +312,7 @@ export default function PerEgoSelection({
         st.medoids,
         st.task,
         result.task ?? requestTaskForIndex(index),
+        st.trial_labels,
       );
     },
     [analysisStatus, resultFolderKey, requestTaskForIndex],
@@ -1057,6 +1064,9 @@ export default function PerEgoSelection({
         p: 1,
       }}
     >
+      {Object.entries(integrityErrors).map(([folder, reason]) => (
+        <Alert key={folder} severity="warning">Analysis unavailable for {folder}. {reason}</Alert>
+      ))}
       <Tooltip
         title={
           clusteringResult == null

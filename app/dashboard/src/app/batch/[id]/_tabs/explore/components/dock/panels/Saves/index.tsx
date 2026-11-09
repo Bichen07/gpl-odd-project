@@ -40,6 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks";
 import { batchSlice } from "../../../../redux/slices/batch";
 import JSZip from "jszip";
+import { CASE_STUDY_3, readSavedAnalysisArchive } from "@/app/_shared/utils/savedAnalysisArchive";
 import LZString from "lz-string";
 import {
   ensureTrajectoryAnalysisUniqueness,
@@ -64,6 +65,7 @@ export default function Saves(props: Props) {
 
   const { batchId, saves } = props;
   const [saveItems, setSaveItems] = useState<SavedTrajectoryAnalysis>(saves);
+  const [showCachedCopies, setShowCachedCopies] = useState(false);
   const [loadingFilename, setLoadingFilename] = useState<string | null>(null);
   const [savingName, setSavingName] = useState<string>(
     new Date().toLocaleString("en", { timeZone: "Asia/Taipei" }),
@@ -83,7 +85,17 @@ export default function Saves(props: Props) {
     new Set(),
   );
   const [deletingSaves, setDeletingSaves] = useState(false);
-  const localCaseName = "Open local Case Study 3 (Phase B)";
+  const localCaseName = CASE_STUDY_3.title;
+  const hasArchivedDemo = String(batchId) === CASE_STUDY_3.batchId;
+  const archivedDemoId = "archive:case-study-3";
+  const payloadSaves = (saveItems ?? []).filter(
+    (item) => !hasArchivedDemo || item.filename !== CASE_STUDY_3.legacyFixture,
+  );
+  const cacheNames = new Set(payloadSaves
+    .filter((item) => !isUniquenessDerivativeFilename(item.filename))
+    .map((item) => uniquenessDerivativeFilename(item.filename).toLowerCase()));
+  const pairedCaches = payloadSaves.filter((item) =>
+    isUniquenessDerivativeFilename(item.filename) && cacheNames.has((item.filename ?? "").toLowerCase()));
 
   const loadLocalCase = async () => {
     setLoadingFilename(localCaseName);
@@ -97,19 +109,16 @@ export default function Saves(props: Props) {
         return response;
       };
       const [archive, clustering] = await Promise.all([read("analysis"), read("clustering")]);
-      const zip = await JSZip.loadAsync(await archive.arrayBuffer());
-      const entry = Object.values(zip.files).find((file) => !file.dir && file.name.endsWith(".json"));
-      if (!entry) throw new Error("The local analysis archive has no JSON file.");
-      const analysis = JSON.parse(await entry.async("string"));
+      const { analysis } = await readSavedAnalysisArchive(await archive.arrayBuffer(), "casestudy3.zip");
       const ego = analysis.ITRI;
       if (!ego?.mfpca?.full) throw new Error("The local archive has no ITRI full-trajectory analysis.");
-      ego.trajectoriesFileinfo = { url: "/api/local-case-study-3?file=motion" };
+      ego.trajectoriesFileinfo = { url: CASE_STUDY_3.motionUrl };
       ego.heatmapFileinfo = null;
       ego.fullHeatmaps = [];
       ego.mfpca.full.clustering = [await clustering.json()];
       dispatch(batchSlice.actions.setTrajectoryAnalysis(ensureTrajectoryAnalysisUniqueness(analysis).analysis));
       dispatch(batchSlice.actions.selectSavedClustering({ ITRI: { durationMode: "full", clusteringIndex: 0 } }));
-      setActiveSaveId(null);
+      setActiveSaveId(archivedDemoId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not load local Case Study 3.");
     } finally {
@@ -127,9 +136,11 @@ export default function Saves(props: Props) {
     analysis: Record<string, any>,
     zipFilename: string,
     currentItems: NonNullable<SavedTrajectoryAnalysis>,
+    savedSelection: Record<string, unknown> | null,
   ) => {
     const zip = new JSZip();
     zip.file("trajectories.json", JSON.stringify(analysis));
+    if (savedSelection) zip.file("selected.json", JSON.stringify(savedSelection));
     const zipBlob = await zip.generateAsync({
       type: "blob",
       compression: "DEFLATE",
@@ -409,107 +420,63 @@ export default function Saves(props: Props) {
             </Stack>
           )}
           <Stack sx={{ mb: 2, width: "100%" }} rowGap={1}>
-            {String(batchId) === "8" && (
-              <LoadingButton variant="outlined" size="small"
-                loading={loadingFilename === localCaseName}
-                disabled={loadingFilename != null}
-                onClick={() => void loadLocalCase()}>
-                {localCaseName}
-              </LoadingButton>
+            {hasArchivedDemo && (
+              <Stack component={Paper} variant="outlined" sx={{ p: 1, alignItems: "flex-start" }}>
+                <LoadingButton variant={activeSaveId === archivedDemoId ? "contained" : "text"} size="small"
+                  loading={loadingFilename === localCaseName}
+                  disabled={loadingFilename != null}
+                  sx={{ textTransform: "none" }}
+                  onClick={() => void loadLocalCase()}>
+                  {localCaseName}
+                </LoadingButton>
+                <Typography variant="caption" color="text.secondary">
+                  Repository archive · {CASE_STUDY_3.run} · read-only
+                </Typography>
+              </Stack>
             )}
+            <Typography variant="subtitle2">Payload saves</Typography>
             <Typography variant="caption" color="text.secondary">
-              Click a filename to load. Prefer{" "}
-              <code>*.with-uniqueness.zip</code> when present (skips recompute).
-              Clicking the raw zip also uses that sibling if it already exists —
-              originals are never overwritten. Manual save:{" "}
+              Click a save to load. A cached copy skips uniqueness recomputation.
+              Manual save:{" "}
               <strong>Create New</strong> → <strong>save</strong>.
             </Typography>
-            {saveItems?.map((item, index) => {
+            {pairedCaches.length > 0 && (
+              <Button size="small" sx={{ alignSelf: "flex-start", textTransform: "none" }}
+                aria-expanded={showCachedCopies}
+                onClick={() => {
+                  if (showCachedCopies) {
+                    const ids = new Set(pairedCaches.map((item) => String(item.id)));
+                    setSelectedSaveIds((previous) => new Set([...previous].filter((id) => !ids.has(id))));
+                  }
+                  setShowCachedCopies(!showCachedCopies);
+                }}>
+                {showCachedCopies ? "Hide" : "Show"} cached copies ({pairedCaches.length})
+              </Button>
+            )}
+            {payloadSaves.map((item, index) => {
+              if (!showCachedCopies && pairedCaches.includes(item)) return null;
               const saveId = String(item.id ?? index);
+              const cachedCopy = isUniquenessDerivativeFilename(item.filename) ? undefined :
+                pairedCaches.find((entry) => entry.url &&
+                  (entry.filename ?? "").toLowerCase() === uniquenessDerivativeFilename(item.filename).toLowerCase());
               const loadSave = async () => {
-                if (String(batchId) === "8" && item.filename === "lab_casestudy3.fixture.zip") {
-                  await loadLocalCase();
-                  return;
-                }
                 setLoadingFilename(item.filename);
                 try {
-                  // If this is a raw paper zip and a sibling with uniqueness
-                  // already exists, load that instead — do not re-run the
-                  // uniqueness algorithm on the raw file.
-                  let loadItem = item;
-                  let loadSaveId = saveId;
-                  if (!isUniquenessDerivativeFilename(item.filename)) {
-                    const derivativeName = uniquenessDerivativeFilename(
-                      item.filename,
+                  const read = async (source: typeof item) => {
+                    if (!source.url) throw new Error("Save is missing a download URL.");
+                    const response = await axios.get(
+                      `/api/payload-file?url=${encodeURIComponent(source.url)}`, { responseType: "arraybuffer" },
                     );
-                    const sibling = (saveItems ?? []).find(
-                      (s) =>
-                        (s.filename ?? "").toLowerCase() ===
-                        derivativeName.toLowerCase(),
-                    );
-                    if (sibling?.url) {
-                      loadItem = sibling;
-                      loadSaveId = String(sibling.id ?? saveId);
-                      toast.info(
-                        `Using existing "${derivativeName}" (skip uniqueness recompute).`,
-                      );
-                    }
-                  }
-
-                  // Fetch via the same-origin proxy (/api/payload-file) instead of
-                  // hitting the Payload host directly: the browser may be unable to
-                  // reach that LAN host or be blocked by CORS, but the dashboard
-                  // server can reach Payload.
-                  const fetchUrl = loadItem?.url
-                    ? `/api/payload-file?url=${encodeURIComponent(loadItem.url)}`
-                    : "";
-                  const response = await axios.get(fetchUrl, {
-                    responseType: "arraybuffer",
+                    return readSavedAnalysisArchive(response.data, source.filename ?? "");
+                  };
+                  let loadItem = cachedCopy ?? item;
+                  const { analysis: jsonObject, selection: savedSelection } = await read(loadItem).catch((error) => {
+                    if (!cachedCopy) throw error;
+                    loadItem = item;
+                    toast.info("Cached copy unavailable. Loading the original save.");
+                    return read(item);
                   });
-                  const fileBlob = response.data;
-                  let jsonObject: any;
-
-                  const isZip =
-                    loadItem.filename?.toLowerCase().endsWith(".zip") ||
-                    (fileBlob.byteLength >= 2 &&
-                      new Uint8Array(fileBlob)[0] === 0x50 &&
-                      new Uint8Array(fileBlob)[1] === 0x4b);
-
-                  let savedSelection: Record<string, any> | null = null;
-                  if (isZip) {
-                    const zip = await JSZip.loadAsync(fileBlob);
-                    const jsonNames = Object.keys(zip.files).filter(
-                      (name) =>
-                        name.endsWith(".json") && !zip.files[name].dir,
-                    );
-                    const baseName = (name: string) =>
-                      name.split("/").pop() ?? name;
-                    const selectedName = jsonNames.find(
-                      (name) => baseName(name) === "selected.json",
-                    );
-                    const analysisName =
-                      jsonNames.find(
-                        (name) => baseName(name) === "trajectories.json",
-                      ) ??
-                      jsonNames.find((name) => name !== selectedName) ??
-                      jsonNames[0];
-                    if (analysisName == null) {
-                      throw new Error("No JSON file found in ZIP");
-                    }
-                    const jsonText = await zip
-                      .file(analysisName)
-                      ?.async("text");
-                    jsonObject = JSON.parse(jsonText ?? "");
-                    if (selectedName != null) {
-                      const selectedText = await zip
-                        .file(selectedName)
-                        ?.async("text");
-                      savedSelection = JSON.parse(selectedText ?? "null");
-                    }
-                  } else {
-                    const jsonText = new TextDecoder().decode(fileBlob);
-                    jsonObject = JSON.parse(jsonText);
-                  }
+                  const loadSaveId = String(loadItem.id ?? saveId);
 
                   for (const key of Object.keys(jsonObject)) {
                     if (jsonObject[key] != null && typeof jsonObject[key] === "object") {
@@ -563,6 +530,7 @@ export default function Saves(props: Props) {
                             analysis as Record<string, any>,
                             derivativeName,
                             saveItems ?? [],
+                            savedSelection,
                           );
                           setSaveItems((prev) => [
                             ...(prev ?? []),
@@ -584,7 +552,7 @@ export default function Saves(props: Props) {
                 } catch (err) {
                   setLoadingFilename(null);
                   const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-                  toast.error(`Failed to load selected saved file${status ? ` (HTTP ${status})` : ""}.${String(batchId) === "8" ? " Try Open local Case Study 3 (Phase B)." : ""}`);
+                  toast.error(`Failed to load selected saved file${status ? ` (HTTP ${status})` : ""}.${String(batchId) === "8" ? " Try Case Study 3 · Archived demo." : ""}`);
                   console.error(err);
                 }
               };
@@ -600,7 +568,7 @@ export default function Saves(props: Props) {
                   sx={{
                     px: 1,
                     py: 0.5,
-                    ...(activeSaveId === saveId
+                    ...(activeSaveId === saveId || (!showCachedCopies && cachedCopy && activeSaveId === String(cachedCopy.id))
                       ? { borderColor: "primary.main", bgcolor: "action.hover" }
                       : {}),
                   }}
@@ -627,6 +595,9 @@ export default function Saves(props: Props) {
                       ? "Loading…"
                       : item.filename}
                   </Button>
+                  {cachedCopy && !showCachedCopies && (
+                    <Typography variant="caption" color="text.secondary">Cached copy available</Typography>
+                  )}
                   <IconButton
                     size="small"
                     color="error"

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
+import { isResultEgo } from "@/app/_shared/utils/analysisState";
+import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import path from "path";
 
 export const dynamic = "force-dynamic";
@@ -21,12 +23,14 @@ function findProjectRoot(start: string): string {
 export async function GET(req: NextRequest) {
   const batchId = req.nextUrl.searchParams.get("batchId") ?? "";
   const folder = req.nextUrl.searchParams.get("folder") ?? "";
+  const egoName = req.nextUrl.searchParams.get("egoName") ?? "ITRI";
   const rel = req.nextUrl.searchParams.get("rel") ?? "";
-  if (!/^\d+$/.test(batchId) || !folder || !ALLOWED.test(rel) || rel.includes("..")) {
+  if (!/^\d+$/.test(batchId) || !folder || !isResultEgo(egoName) || !ALLOWED.test(rel) || rel.includes("..")) {
     return NextResponse.json({ error: "batchId, folder, and a jpg path are required" }, { status: 400 });
   }
   const projectRoot = findProjectRoot(process.cwd());
-  const runDir = path.join(projectRoot, "results", `batch${batchId}`, folder);
+  const runDir = readResultRunDirectory(path.join(projectRoot, "results"), batchId, egoName, folder);
+  if (!runDir) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const filePath = path.resolve(runDir, rel);
   if (!filePath.startsWith(path.resolve(runDir) + path.sep) || !fs.existsSync(filePath)) {
     return NextResponse.json({ error: "frame not found" }, { status: 404 });

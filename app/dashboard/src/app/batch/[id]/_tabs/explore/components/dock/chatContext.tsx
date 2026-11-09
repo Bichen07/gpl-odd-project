@@ -11,7 +11,11 @@ export type TrialAttachment = {
 
 export const TRIAL_DRAG_TYPE = "application/x-trial-selection";
 
+export type ReplayerPrompt = { seconds: number | null; batchId: string; egoName?: string; sourceRevision: number };
+
 type ChatUi = {
+  replayerPrompt: ReplayerPrompt | null;
+  setReplayerPrompt: (prompt: ReplayerPrompt | null) => void;
   open: boolean;
   setOpen: (open: boolean) => void;
   attachment: TrialAttachment | null;
@@ -19,6 +23,8 @@ type ChatUi = {
 };
 
 export const ChatUiContext = createContext<ChatUi>({
+  replayerPrompt: null,
+  setReplayerPrompt: () => {},
   open: false,
   setOpen: () => {},
   attachment: null,

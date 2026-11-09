@@ -5,8 +5,9 @@ import type { DockLayout } from "rc-dock";
 import { useState, createContext, useEffect } from "react";
 import { Box } from "@mui/material";
 import ScrollWorkspace from "./ScrollWorkspace";
+import { AnalysisModelProvider } from "../../../../analyze/modelSettings";
 import ChatDrawer from "./ChatDrawer";
-import { ChatUiContext, OddChatSyncProvider, type TrialAttachment } from "./chatContext";
+import { ChatUiContext, OddChatSyncProvider, useChatUi, type TrialAttachment, type ReplayerPrompt } from "./chatContext";
 import {
   Batch,
   SavedTrajectoryAnalysis,
@@ -32,6 +33,7 @@ type Props = {
 };
 export default function Dock({ batchId, saves, trials, batch, ego, k, s, section }: Props) {
   const [mounted, setMounted] = useState(false);
+  const [replayerPrompt, setReplayerPrompt] = useState<ReplayerPrompt | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [attachment, setAttachment] = useState<TrialAttachment | null>(null);
 
@@ -53,13 +55,15 @@ export default function Dock({ batchId, saves, trials, batch, ego, k, s, section
       <Provider store={store}>
         <ChatUiContext.Provider
           value={{
+            replayerPrompt,
+            setReplayerPrompt,
             open: chatOpen,
             setOpen: setChatOpen,
             attachment,
             setAttachment,
           }}
         >
-          <OddChatSyncProvider>
+          <AnalysisModelProvider><OddChatSyncProvider>
           <DockLayoutContext.Provider value={null}>
             <DataLoader trials={trials} batch={batch} />
             {mounted ? (
@@ -78,7 +82,7 @@ export default function Dock({ batchId, saves, trials, batch, ego, k, s, section
               <SelectedRunChat batchId={batchId} ego={ego || "ITRI"} k={k || ""} s={s || ""} />
             ) : null}
           </DockLayoutContext.Provider>
-          </OddChatSyncProvider>
+          </OddChatSyncProvider></AnalysisModelProvider>
         </ChatUiContext.Provider>
       </Provider>
     </Box>
@@ -96,9 +100,20 @@ function SelectedRunChat({
   k: string;
   s: string;
 }) {
-  const savedFolder = useAppSelector((state) => state.batch.clusterAnalysisByEgo?.[ego]?.folder ?? null);
-  const folder = k && s ? `${k}_cluster_s=${s}` : savedFolder;
-  return <ChatDrawer batchId={batchId} folder={folder} />;
+  const { replayerPrompt } = useChatUi();
+  const sourceRevision = useAppSelector((state) => state.batch.replaySourceRevision);
+  const paneEgo = replayerPrompt?.batchId === batchId && replayerPrompt.sourceRevision === sourceRevision
+    ? replayerPrompt.egoName : undefined;
+  const [contextEgo, setContextEgo] = useState<{ batchId: string; sourceRevision: number; egoName: string } | null>(null);
+  useEffect(() => {
+    if (paneEgo) setContextEgo({ batchId, sourceRevision, egoName: paneEgo });
+  }, [paneEgo, batchId, sourceRevision]);
+  const activeEgo = paneEgo ?? (contextEgo?.batchId === batchId && contextEgo.sourceRevision === sourceRevision
+    ? contextEgo.egoName : ego);
+  const savedFolder = useAppSelector((state) => state.batch.clusterAnalysisByEgo?.[activeEgo]?.folder ?? null);
+  const hasSavedAnalysis = useAppSelector((state) => state.batch.trajectoryAnalysis != null);
+  const folder = savedFolder ?? (!hasSavedAnalysis && activeEgo === ego && k && s ? `${k}_cluster_s=${s}` : null);
+  return <ChatDrawer batchId={batchId} egoName={activeEgo} folder={folder} />;
 }
 
 function DataLoader({

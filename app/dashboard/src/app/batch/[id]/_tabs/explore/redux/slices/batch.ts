@@ -280,6 +280,8 @@ export interface BatchState {
   selectedClusterInfo2: ClusterInfo | null;
 
   clipTimeManualOverride: number | null;
+  clipSeekRevision: number;
+  replaySourceRevision: number;
   clipPaused: boolean;
   /**
    * Seconds to shift the Heatmap playhead so it matches analysis-stage clip
@@ -354,6 +356,8 @@ const initialState: BatchState = {
   selectedClusterInfo2: null,
 
   clipTimeManualOverride: null,
+  clipSeekRevision: 0,
+  replaySourceRevision: 0,
   clipPaused: true,
   heatmapClipOffsetSec: 0,
 
@@ -495,6 +499,11 @@ export const batchSlice = createSlice({
     ) => {
       state.filteredTrialIds = [];
       state.trajectoryAnalysis = action.payload;
+      state.clusterAnalysisByEgo = null;
+      state.replaySourceRevision += 1;
+      state.clipPaused = true;
+      state.clipTimeManualOverride = 0;
+      state.clipSeekRevision += 1;
       if (state.trajectoryAnalysis == null) {
         state.selectedClusteringResults = null;
         state.selectedClusteringResult = null;
@@ -1172,6 +1181,7 @@ export const batchSlice = createSlice({
       action: PayloadAction<typeof initialState.clipTimeManualOverride>
     ) => {
       state.clipTimeManualOverride = action.payload;
+      state.clipSeekRevision += 1;
     },
     setClipPaused: (
       state: BatchState,

@@ -43,7 +43,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .paths import find_repo_root, run_artifact_path, run_source_path
+from .paths import find_repo_root, read_clustering_snapshot, run_artifact_path, run_batch_identity, run_source_path
 
 ALL_TRIALS_FILENAME = "odd_all_trials.json"
 EXPORT_FILENAME = "odd_boundary_export.json"
@@ -67,22 +67,22 @@ def parse_run_dir(run_dir: Path) -> Tuple[int, int, str]:
     run_dir = run_dir.resolve()
     folder = run_dir.name
     batch_dir = run_dir.parent.name
-    m = re.match(r"batch(\d+)$", batch_dir)
-    if not m:
+    identity = run_batch_identity(run_dir)
+    if not identity:
         raise ValueError(f"Cannot parse batch id from parent dir name: {batch_dir!r}")
     mk = re.match(r"(\d+)_cluster", folder)
     k = int(mk.group(1)) if mk else -1
-    return int(m.group(1)), k, folder
+    return identity[0], k, folder
 
 
 def load_selected_clustering_result(run_dir: Path) -> Dict[str, Any]:
-    p = run_source_path(run_dir, "clustering", "selectedClusteringResult.json")
-    if not p.is_file():
+    result = read_clustering_snapshot(run_dir)
+    if result is None:
         raise FileNotFoundError(
-            f"Missing {p} — this folder was not produced by dataset_builder "
+            f"Missing clustering snapshot under {run_dir} — this folder was not produced by dataset_builder "
             "(no clustering/selectedClusteringResult.json to read cluster labels from)."
         )
-    return json.loads(p.read_text(encoding="utf-8"))
+    return result
 
 
 def fetch_ego_data(
@@ -330,7 +330,7 @@ def export_run_dir(
     run_dir: Path,
     *,
     kNN: int = 10,
-    ego_name: str = "ITRI",
+    ego_name: Optional[str] = None,
     duration_mode: str = "full",
     save_doc_id: Optional[int] = None,
     analysis_zip: Optional[str] = None,
@@ -342,6 +342,19 @@ def export_run_dir(
     """
     run_dir = Path(run_dir)
     batch_id, k_from_folder, folder = parse_run_dir(run_dir)
+    identity = run_batch_identity(run_dir)
+    assert identity is not None
+    registered_ego = identity[1]
+    if ego_name is not None and ego_name != registered_ego:
+        raise ValueError(f"Requested Ego {ego_name!r} does not match the run Ego {registered_ego!r}.")
+    ego_name = registered_ego
+    manifest_path = run_source_path(run_dir, "manifest.json")
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if ((manifest.get("batch_id") is not None and str(manifest["batch_id"]) != str(batch_id)) or
+                manifest.get("ego_name", ego_name) != ego_name):
+            raise ValueError("Run manifest does not match the batch and Ego directory.")
+
 
     result_data = load_selected_clustering_result(run_dir)
     silhouette = ((result_data.get("scores") or {}).get("silhouetteScore"))
@@ -369,6 +382,7 @@ def export_run_dir(
     export_doc = {
         "generated_at": _now_iso(),
         "batch_id": batch_id,
+        "ego_name": ego_name,
         "folder": folder,
         "kNN": kNN,
         "kpi": kpi_meta,
@@ -386,6 +400,7 @@ def export_run_dir(
     all_trials_doc = {
         "generated_at": export_doc["generated_at"],
         "batch_id": batch_id,
+        "ego_name": ego_name,
         "folder": folder,
         "n_trials": len(result["all_trials"]),
         "trials": result["all_trials"],
@@ -403,6 +418,7 @@ def export_run_dir(
     return {
         "run_dir": str(run_dir),
         "batch_id": batch_id,
+        "ego_name": ego_name,
         "folder": folder,
         "k_from_folder": k_from_folder,
         "silhouette_from_selected_result": silhouette,

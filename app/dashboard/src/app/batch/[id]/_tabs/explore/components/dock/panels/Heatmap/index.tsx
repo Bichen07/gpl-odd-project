@@ -713,17 +713,26 @@ export default function TrajectoryHeatmap() {
     sceneNode: Container;
   } | null>(null);
 
-  const [fullHeatmapImages, setFullHeatmapImages] = useState<{
-    [egoName: string]: {
-      [attribute: string]: HTMLImageElement[];
-    };
-  }>({});
-
-  const [heatmapImages, setHeatmapImages] = useState<
-    Record<string, HTMLCanvasElement>
-  >({});
+  type FullHeatmapImages = Record<string, Record<string, HTMLImageElement[]>>;
+  const [loadedHeatmaps, setLoadedHeatmaps] = useState<{
+    analysis: typeof trajectoryAnalysis;
+    mode: typeof timeOrS;
+    images: FullHeatmapImages;
+  } | null>(null);
+  const fullHeatmapImages = loadedHeatmaps?.analysis === trajectoryAnalysis && loadedHeatmaps.mode === timeOrS
+    ? loadedHeatmaps.images : null;
+  const [croppedHeatmaps, setCroppedHeatmaps] = useState<{
+    source: FullHeatmapImages;
+    trials: typeof viewerTrialIds;
+    images: Record<string, HTMLCanvasElement>;
+  } | null>(null);
+  const emptyHeatmapImages = useRef<Record<string, HTMLCanvasElement>>({});
+  const heatmapImages = croppedHeatmaps?.source === fullHeatmapImages && croppedHeatmaps.trials === viewerTrialIds
+    ? croppedHeatmaps.images : emptyHeatmapImages.current;
   /** Avoid re-encoding crops when re-selecting a previously viewed clustering. */
-  const heatmapCropCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const heatmapCropCacheRef = useRef(new Map<string, {
+    source: HTMLImageElement; rows: string; canvas: HTMLCanvasElement;
+  }>());
 
   useEffect(() => {
     heatmapCropCacheRef.current.clear();
@@ -901,7 +910,7 @@ export default function TrajectoryHeatmap() {
     let cancelled = false;
     setLoading(true);
 
-    const newHeatmapImages: typeof fullHeatmapImages = {};
+    const newHeatmapImages: FullHeatmapImages = {};
 
     const toLoadableUrl = (url: string) => {
       // Prefer same-origin proxy so canvas/crossOrigin works even when the
@@ -962,7 +971,7 @@ export default function TrajectoryHeatmap() {
       }
 
       if (!cancelled) {
-        setFullHeatmapImages(newHeatmapImages);
+        setLoadedHeatmaps({ analysis: trajectoryAnalysis, mode: timeOrS, images: newHeatmapImages });
       }
     };
 
@@ -988,7 +997,8 @@ export default function TrajectoryHeatmap() {
       trajectoryAnalysis == null ||
       clusteringResultIndex == null ||
       viewerTrialIds == null ||
-      mfpca == null
+      mfpca == null ||
+      fullHeatmapImages == null
     ) {
       console.log("RETURN CROP not ready");
       return;
@@ -1045,12 +1055,6 @@ export default function TrajectoryHeatmap() {
         imageKey: string,
         cacheKey: string,
       ) => {
-        const cached = heatmapCropCacheRef.current.get(cacheKey);
-        if (cached != null) {
-          out[imageKey] = cached;
-          return;
-        }
-
         // Prefer exact match to trialOrder; fall back to the panel constant.
         // Wrong Payload PNGs (short height) used to make every crop OOB.
         let rowRes = resolution;
@@ -1081,6 +1085,12 @@ export default function TrajectoryHeatmap() {
           );
           return;
         }
+        const rows = usedIndices.join(",");
+        const cached = heatmapCropCacheRef.current.get(cacheKey);
+        if (cached?.source === fullImage && cached.rows === rows) {
+          out[imageKey] = cached.canvas;
+          return;
+        }
 
         // Cap canvas height — drawing thousands of OOB rows used to hang the
         // tab when no clustering was selected yet and trialOrder >> fullheatmap rows.
@@ -1108,7 +1118,7 @@ export default function TrajectoryHeatmap() {
           );
         }
 
-        heatmapCropCacheRef.current.set(cacheKey, canvas);
+        heatmapCropCacheRef.current.set(cacheKey, { source: fullImage, rows, canvas });
         out[imageKey] = canvas;
       };
 
@@ -1116,7 +1126,7 @@ export default function TrajectoryHeatmap() {
       const heatmapTasks = filteredAttributes.map(async (attr) => {
         const imageKey = `${egoName}_${label}_${attr}`;
         const egoIdx = clusteringResultIndex?.[egoName] ?? "none";
-        const cacheKey = `${egoName}|${egoIdx}|${label}|${attr}|${trialIds.length}`;
+        const cacheKey = `${egoName}|${egoIdx}|${label}|${attr}`;
 
         const fullImage = fullHeatmapImages[egoName]?.[attr]?.[0];
         if (!fullImage) return;
@@ -1145,7 +1155,7 @@ export default function TrajectoryHeatmap() {
         console.warn("heatmap crop failed", err);
       } finally {
         if (!cancelled) {
-          setHeatmapImages(newHeatmapImages);
+          setCroppedHeatmaps({ source: fullHeatmapImages, trials: viewerTrialIds, images: newHeatmapImages });
           setLoading(false);
         }
       }
@@ -1764,6 +1774,7 @@ export default function TrajectoryHeatmap() {
                                     : null}
                                   <canvas
                                     key={`heatmap-${key}`}
+                                    data-heatmap-crop={key}
                                     width={heatmapImages[key].width}
                                     height={heatmapImages[key].height}
                                     ref={(el) => {

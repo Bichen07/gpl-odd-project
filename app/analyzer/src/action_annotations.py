@@ -5,20 +5,37 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Dict, List
 
+import yaml
+
 from action_annotation_schema import SCHEMA_VERSION, validate_action_annotations
+from cluster_paths import atomic_text_output
 
 
 def index_run_annotations(run_dir: Path, manifest: Dict[str, Any]) -> None:
     """Index the generated medoid artifact with its run-relative path and hash."""
     for cluster in manifest.get("clusters", []):
         cluster.pop("action_annotations", None)
-        relative = Path(f"cluster{cluster['label']}") / "processed" / "action_annotations.yaml"
+        label = str(cluster.get("label"))
+        if not label.isascii() or not label.isdecimal():
+            continue
+        relative = Path(f"cluster{label}") / "processed" / "action_annotations.yaml"
         artifact = run_dir / relative
-        if artifact.is_file():
-            cluster["action_annotations"] = {
-                "path": relative.as_posix(),
-                "sha256": sha256(artifact.read_bytes()).hexdigest(),
-            }
+        try:
+            if artifact.resolve() != run_dir.resolve() / relative:
+                continue
+            data = artifact.read_bytes()
+            document = yaml.safe_load(data)
+            if not isinstance(document, dict):
+                continue
+            validate_action_annotations(document)
+            if str(document["trial_id"]) != str(cluster.get("trial_id")):
+                continue
+        except (OSError, TypeError, ValueError, yaml.YAMLError):
+            continue
+        cluster["action_annotations"] = {
+            "path": relative.as_posix(),
+            "sha256": sha256(data).hexdigest(),
+        }
 
 
 _ACTION_MAP = {
@@ -110,9 +127,7 @@ def build_action_annotations(action_data: Dict[str, Any], *, trial_id: str) -> D
 
 
 def save_action_annotations(document: Dict[str, Any], path: Any) -> None:
-    import yaml
-    from pathlib import Path
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8") as output:
+    with atomic_text_output(target) as output:
         yaml.safe_dump(validate_action_annotations(document), output, sort_keys=False)

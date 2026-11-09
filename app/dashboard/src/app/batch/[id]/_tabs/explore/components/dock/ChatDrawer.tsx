@@ -1,13 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Box, Fab, IconButton, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Box, Fab, IconButton, Paper, Stack, MenuItem, TextField, Typography } from "@mui/material";
 import { Chat, Key } from "@mui/icons-material";
+import { ANALYSIS_MODELS } from "@/app/_shared/utils/analysisModels";
+import { useAnalysisModel } from "../../../../analyze/modelSettings";
 import OddQA from "../../../../analyze/panels/OddQA";
 import { TRIAL_DRAG_TYPE, useChatUi, type TrialAttachment } from "./chatContext";
-import { useAppSelector } from "../../redux/hooks";
+import { useAppDispatch, useAppSelector } from "../../redux/hooks";
+import { batchSlice } from "../../redux/slices/batch";
+import { store } from "../../redux/store";
 import { buildAnalysisState } from "@/app/_shared/utils/analysisState";
-import { readReplayerActor, readReplayerTime } from "@/app/_shared/utils/replayerClock";
+import { readReplayerActor, readReplayerTime, wasReplayFrameDrawn } from "@/app/_shared/utils/replayerClock";
 
 type Corner = "br" | "bl" | "tr" | "tl";
 
@@ -34,20 +38,24 @@ function cornerSx(corner: Corner, offset: number) {
 
 export default function ChatDrawer({
   batchId,
+  egoName,
   folder,
 }: {
   batchId: string;
+  egoName: string;
   folder: string | null;
 }) {
   const chat = useChatUi();
+  const dispatch = useAppDispatch();
   const trialIds = useAppSelector((state) => state.batch.selectedTrialIds.value);
   const filteredCount = useAppSelector((state) => state.batch.filteredTrialIds.length);
   const mode = useAppSelector((state) => state.batch.timeOrS);
   const paused = useAppSelector((state) => state.batch.clipPaused);
+  const sourceRevision = useAppSelector((state) => state.batch.replaySourceRevision);
   const grouping = useAppSelector((state) => state.batch.viewerMode);
   const metricId = useAppSelector((state) => state.batch.selectedMetric?.kpi.id ?? null);
   const fullHeatmap = useAppSelector((state) => state.batch.showFullHeatmap);
-  const [apiKey, setApiKey] = useState("");
+  const { model, setModel, provider, apiKey, setApiKey } = useAnalysisModel();
   const [showKey, setShowKey] = useState(false);
   const [over, setOver] = useState(false);
   const [corner, setCorner] = useState<Corner>("br");
@@ -174,7 +182,7 @@ export default function ChatDrawer({
         }}
         sx={{
           position: "fixed",
-          zIndex: 1400,
+          zIndex: (theme) => theme.zIndex.modal - 1,
           cursor: "grab",
           ...(dragPos
             ? { left: dragPos.x - 28, top: dragPos.y - 28, right: "auto", bottom: "auto" }
@@ -198,7 +206,8 @@ export default function ChatDrawer({
             width: boxW,
             height: boxH,
             maxWidth: "calc(100vw - 32px)",
-            zIndex: 1400,
+            // Keep portal-based menus and dialogs above the floating chat.
+            zIndex: (theme) => theme.zIndex.modal - 1,
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
@@ -210,37 +219,74 @@ export default function ChatDrawer({
             <Typography variant="subtitle2" sx={{ flex: 1 }}>
               Conversation
             </Typography>
-            <IconButton size="small" aria-label="API key" onClick={() => setShowKey((open) => !open)}>
+            {folder && <Typography variant="caption" color="text.secondary">Ego {egoName}</Typography>}
+            <Typography variant="caption">{model} · {provider}</Typography>
+            <IconButton size="small" aria-label="Model and API key" onClick={() => setShowKey((open) => !open)}>
               <Key fontSize="small" />
             </IconButton>
           </Stack>
           {showKey && (
-            <TextField
-              size="small"
-              type="password"
-              label="API key"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              autoComplete="off"
-              sx={{ m: 1 }}
-            />
+            <Stack spacing={1} sx={{ m: 1 }}>
+              <TextField id="conversation-model" select size="small" label="Model" value={model}
+                onChange={(event) => setModel(event.target.value)}>
+                {ANALYSIS_MODELS.map(({ id, provider }) => <MenuItem key={id} value={id}>{id} · {provider}</MenuItem>)}
+              </TextField>
+              <TextField
+                size="small"
+                type="password"
+                label={`${provider} API key`}
+                helperText="Shared with Model setup on this page. Replayer evidence does not require a key."
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                autoComplete="off"
+              />
+            </Stack>
           )}
           <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", px: 1, pb: 1 }}>
             {folder ? (
               <OddQA
+                key={`${batchId}|${egoName}|${folder}`}
                 batchId={batchId}
+                egoName={egoName}
                 folder={folder}
                 apiKey={apiKey}
-                model="gemini-2.5-flash"
+                model={model}
                 onOpenSetup={() => setShowKey(true)}
                 attachment={chat.attachment}
                 onClearAttachment={() => chat.setAttachment(null)}
                 captureAnalysisState={() => buildAnalysisState({
-                  batchId, run: folder, trialIds, filteredCount, mode, paused,
+                  batchId, egoName, run: folder, trialIds, filteredCount, mode, paused,
                   seconds: readReplayerTime(batchId),
-                  actor: readReplayerActor(batchId, folder),
+                  actor: readReplayerActor(batchId, folder, egoName),
                   view: { grouping, metricId, fullHeatmap },
                 })}
+                replayerPrompt={chat.replayerPrompt?.batchId === batchId &&
+                  chat.replayerPrompt.sourceRevision === sourceRevision &&
+                  (!chat.replayerPrompt.egoName || chat.replayerPrompt.egoName === egoName) ? chat.replayerPrompt : null}
+                onClearReplayerPrompt={() => chat.setReplayerPrompt(null)}
+                replayNavigation={{
+                  capture: () => {
+                    const live = store.getState().batch;
+                    const run = live.clusterAnalysisByEgo?.[egoName]?.folder === folder ? folder : "";
+                    return {
+                      sourceRevision: live.replaySourceRevision,
+                      state: buildAnalysisState({
+                        batchId, egoName, run, trialIds: live.selectedTrialIds.value, filteredCount: live.filteredTrialIds.length,
+                        mode: live.timeOrS, paused: live.clipPaused, seconds: readReplayerTime(batchId),
+                        actor: readReplayerActor(batchId, run, egoName),
+                        view: { grouping: live.viewerMode, metricId: live.selectedMetric?.kpi.id ?? null,
+                          fullHeatmap: live.showFullHeatmap },
+                      }),
+                    };
+                  },
+                  apply: (seconds) => {
+                    dispatch(batchSlice.actions.setClipPaused(true));
+                    dispatch(batchSlice.actions.setClipTimeManualOverride(seconds));
+                    return store.getState().batch.clipSeekRevision;
+                  },
+                  observed: (trialId, seconds, revision) => store.getState().batch.clipSeekRevision === revision &&
+                    wasReplayFrameDrawn(batchId, trialId, seconds, revision, egoName),
+                }}
                 compact
               />
             ) : (

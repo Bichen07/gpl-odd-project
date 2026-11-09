@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { spawn } from "child_process";
-import fs from "fs";
+import { isResultEgo } from "@/app/_shared/utils/analysisState";
+import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import path from "path";
 
 export const dynamic = "force-dynamic";
@@ -18,12 +19,6 @@ function findProjectRoot(start: string): string {
   return path.resolve(start, "..", "..");
 }
 
-function resolveRunDir(batchId: string, folder: string): string | null {
-  const projectRoot = findProjectRoot(process.cwd());
-  const runDir = path.join(projectRoot, "results", `batch${batchId}`, folder);
-  return fs.existsSync(runDir) ? runDir : null;
-}
-
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
@@ -33,13 +28,14 @@ export async function POST(req: NextRequest) {
   }
   const batchId = String(body.batchId ?? "");
   const folder = String(body.folder ?? "");
+  const egoName = body.egoName === undefined ? "ITRI" : body.egoName;
   const rawIds = Array.isArray(body.trialIds) ? body.trialIds : [];
   const trialIds = rawIds.map((item) => String(item)).filter((item) => /^\d+$/.test(item));
-  if (!/^\d+$/.test(batchId) || !folder || trialIds.length === 0) {
+  if (!/^\d+$/.test(batchId) || !folder || !isResultEgo(egoName) || trialIds.length === 0) {
     return NextResponse.json({ error: "batchId, folder, and trialIds are required" }, { status: 400 });
   }
   const projectRoot = findProjectRoot(process.cwd());
-  const runDir = resolveRunDir(batchId, folder);
+  const runDir = readResultRunDirectory(path.join(projectRoot, "results"), batchId, egoName, folder);
   if (!runDir) {
     return NextResponse.json({ error: `Run directory not found: ${folder}` }, { status: 404 });
   }
