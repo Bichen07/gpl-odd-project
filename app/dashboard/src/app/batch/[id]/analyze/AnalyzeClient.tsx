@@ -41,6 +41,7 @@ import ParameterSpacePairs from "./panels/ParameterSpacePairs";
 import ClusterAnalysis from "./panels/ClusterAnalysis";
 import Report from "./panels/Report";
 import OddQA from "./panels/OddQA";
+import ScenarioComparison from "./panels/ScenarioComparison";
 
 function tabFromSection(section?: string): number {
   if (section === "medoid") return TAB.MEDOID;
@@ -48,6 +49,7 @@ function tabFromSection(section?: string): number {
   if (section === "score" || section === "cluster") return TAB.CLUSTER;
   if (section === "report") return TAB.REPORT;
   if (section === "qa") return TAB.ODD_QA;
+  if (section === "cross-scenario") return TAB.CROSS_SCENARIO;
   return TAB.SETUP;
 }
 
@@ -737,6 +739,7 @@ export default function AnalyzeClient({
             if (activeTab === TAB.ODD_QA) setQaReload((n) => n + 1);
           }}
         />
+        <Tab label="Cross-scenario" />
       </Tabs>
       )}
 
@@ -862,6 +865,8 @@ export default function AnalyzeClient({
           onOpenSetup={() => setActiveTab(TAB.SETUP)}
         />
       )}
+
+      {!stack && activeTab === TAB.CROSS_SCENARIO && <ScenarioComparison />}
 
     </Container>
   );

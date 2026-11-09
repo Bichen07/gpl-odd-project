@@ -20,6 +20,7 @@ export const TAB = {
   CLUSTER: 3,
   REPORT: 4,
   ODD_QA: 5,
+  CROSS_SCENARIO: 6,
 } as const;
 
 export type AnalyzeProduct = "medoid" | "parameter-space-pairs" | "summary";

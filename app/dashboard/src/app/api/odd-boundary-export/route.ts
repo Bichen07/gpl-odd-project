@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "path";
 import { isResultEgo } from "@/app/_shared/utils/analysisState";
 import { readClusteringSnapshot } from "../_lib/clusteringSnapshot";
@@ -26,7 +26,8 @@ import {
  *       CART training, which must see ALL trials, not just boundary ones)
  *
  * GET /api/odd-boundary-export?batchId=&egoName=&folder=
- *   Returns the cached "latest" export, or 404 if it has not been built yet.
+ *   Returns the cached export, or 404 if it has not been built yet.
+ *   With sha256, returns the exact indexed bytes or 409 if the export changed.
  *
  * The kNN / distance computation itself happens client-side in the Filtering
  * panel (it reuses the exact same kd-tree the "On Collision/Cluster Boundary"
@@ -78,6 +79,10 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const batchId = url.searchParams.get("batchId") ?? "";
   const folder = url.searchParams.get("folder") ?? "";
+  const expectedHash = url.searchParams.get("sha256");
+  if (expectedHash !== null && !/^[a-f0-9]{64}$/.test(expectedHash)) {
+    return NextResponse.json({ error: "invalid_sha256" }, { status: 400 });
+  }
   if (!/^\d+$/.test(batchId) || !validRunFolder(folder)) {
     return NextResponse.json(
       { error: "batchId (int) and folder required" },
@@ -94,12 +99,21 @@ export async function GET(req: NextRequest) {
   }
   try {
     if (fs.realpathSync(filePath) !== filePath) throw new Error("Unexpected export location.");
-    const doc = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    const bytes = fs.readFileSync(filePath);
+    if (expectedHash !== null && createHash("sha256").update(bytes).digest("hex") !== expectedHash) {
+      return NextResponse.json({ error: "The native export changed since this comparison was built." }, { status: 409 });
+    }
+    const doc = JSON.parse(bytes.toString("utf8"));
     if (!checkRunIdentity(runDir, batchId, egoName) ||
         (doc.ego_name !== undefined && doc.ego_name !== egoName) ||
         (doc.batch_id !== undefined && String(doc.batch_id) !== batchId) ||
         (doc.folder !== undefined && doc.folder !== folder)) {
       return NextResponse.json({ error: "export_identity_mismatch" }, { status: 409 });
+    }
+    if (expectedHash !== null) {
+      return new NextResponse(bytes.toString("utf8"), {
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+      });
     }
     return NextResponse.json(doc);
   } catch {
