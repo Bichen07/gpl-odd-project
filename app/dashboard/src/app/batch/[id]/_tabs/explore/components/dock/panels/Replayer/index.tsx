@@ -110,6 +110,18 @@ type AnnotationDocument = {
   run: string;
   capability?: { verdict?: string; detection?: string };
   visibility?: string;
+  conditional?: ConditionalEvidence[];
+};
+
+type ConditionalEvidence = {
+  sha256: string;
+  document: {
+    status: string; profile: { profile_id: string; response_delay_s: { value: number }; visibility: { horizontal_fov_deg: { value: number }; far_range_m: { value: number } }; vehicle_dimensions_m: { ego: { length: number; width: number }; target: { length: number; width: number } } };
+    fov_range_opportunity?: { time_s: number; range_m: number; left_censored: boolean } | null;
+    assumed_response_s?: number;
+    scenarios?: { id: string; deceleration_mps2: number; sampled_overlap: boolean; first_sampled_overlap_s: number | null }[];
+    limitations: string[];
+  };
 };
 
 const EVENT_CONTEXT_SECONDS = 1.8;
@@ -188,6 +200,9 @@ const Replayer = () => {
   const chat = useChatUi();
   const [askMenu, setAskMenu] = useState<{ left: number; top: number; prompt: ReplayerPrompt } | null>(null);
   const [motionCoverage, setMotionCoverage] = useState<string[]>([]);
+  const [motionLoading, setMotionLoading] = useState(false);
+  const [showConditional, setShowConditional] = useState(false);
+  const [conditionalProfile, setConditionalProfile] = useState("");
   const timeOrS = useAppSelector((state) => state.batch.timeOrS);
   const durationMode = useAppSelector((state) => state.batch.durationMode);
   const savedTrials = useMemo(() => {
@@ -497,7 +512,12 @@ const Replayer = () => {
             if (!response.ok) continue;
             const data = await response.json();
             if (data.status === "ok") {
-              loaded[`${egoName}:${label}`] = { ...data.annotations, run: folder, evidenceUrl, capability: data.capability, visibility: data.visibility };
+              let conditional: ConditionalEvidence[] = [];
+              try {
+                const extra = await fetch(`${evidenceUrl}&kind=conditional`, { signal: controller.signal });
+                if (extra.ok) conditional = (await extra.json()).artifacts ?? [];
+              } catch { /* Optional for older analysis packs. */ }
+              loaded[`${egoName}:${label}`] = { ...data.annotations, run: folder, evidenceUrl, capability: data.capability, visibility: data.visibility, conditional };
             }
           } catch {
             // The artifact is optional for older packs. Do not substitute prose.
@@ -736,8 +756,12 @@ const Replayer = () => {
 
   useEffect(() => {
     setMotionCoverage([]);
-    if (trajectoryAnalysis == null) return;
+    if (trajectoryAnalysis == null) {
+      setMotionLoading(false);
+      return;
+    }
     const request = new AbortController();
+    setMotionLoading(Object.values(trajectoryAnalysis).some((analysis) => Boolean(analysis.trajectoriesFileinfo?.url)));
     setTrajectories({});
     async function fetchAndUnzip() {
       if (trajectoryAnalysis == null) {
@@ -827,6 +851,7 @@ const Replayer = () => {
       if (!request.signal.aborted) {
         setTrajectories(updated);
         setMotionCoverage(coverage);
+        setMotionLoading(false);
       }
     }
 
@@ -1488,6 +1513,7 @@ const Replayer = () => {
     const handleKeyPress = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat || event.defaultPrevented ||
         chat.open || askMenu || timeOrS !== "time" ||
+        (motionLoading && store.getState().batch.clipPaused) ||
         (event.target instanceof Element && event.target.closest(
           'input, textarea, select, button, [contenteditable], [role="combobox"], [role="slider"], [role="dialog"]',
         ))) return;
@@ -1500,7 +1526,7 @@ const Replayer = () => {
     return () => {
       window.removeEventListener("keydown", handleKeyPress);
     };
-  }, [askMenu, chat.open, dispatch, timeOrS]);
+  }, [askMenu, chat.open, dispatch, motionLoading, timeOrS]);
 
   useEffect(() => {
     globalStorage.ITRI.trialIdForS =
@@ -2520,6 +2546,12 @@ const Replayer = () => {
     );
   }
 
+  const conditionalDocument = selectedTrialIds.value.length === 1 ? Object.values(annotationsByPanel).find((doc) =>
+    selectedTrialIds.value.some((id) => String(id) === String(doc.trial_id)) && (doc.conditional?.length ?? 0) > 0,
+  ) : undefined;
+  const conditionalChoices = conditionalDocument?.conditional ?? [];
+  const conditionalSelected = conditionalChoices.find((item) => item.document.profile.profile_id === conditionalProfile) ?? conditionalChoices[0];
+
   return (
     <Stack
       component="div"
@@ -2547,10 +2579,39 @@ const Replayer = () => {
       }}
     >
       {canvases}
+      {motionLoading && (
+        <Typography role="status" variant="caption" color="text.secondary" sx={{ display: "block", px: 1 }}>
+          Loading motion data; playback will be available when loading finishes.
+        </Typography>
+      )}
       {motionCoverage.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 1 }}>
           {motionCoverage.join(" ")}
         </Typography>
+      )}
+      {showConditional && conditionalSelected && (
+        <Box sx={{ px: 1, py: 0.5, bgcolor: "#fff8e8", border: "1px solid #c5a767", flexShrink: 0 }}>
+          <Typography variant="caption" component="div"><b>Conditional analysis · assumed profile</b> · Trial {conditionalDocument?.trial_id}</Typography>
+          <label>Profile {" "}<select aria-label="Conditional analysis profile" value={conditionalSelected.document.profile.profile_id}
+            onChange={(event) => setConditionalProfile(event.target.value)}>
+            {conditionalChoices.map((item) => <option key={item.document.profile.profile_id} value={item.document.profile.profile_id}>{item.document.profile.profile_id}</option>)}
+          </select></label>
+          <Typography variant="caption" component="div">Assumptions: FOV {conditionalSelected.document.profile.visibility.horizontal_fov_deg.value}° · range {conditionalSelected.document.profile.visibility.far_range_m.value} m · delay {conditionalSelected.document.profile.response_delay_s.value} s · Ego {conditionalSelected.document.profile.vehicle_dimensions_m.ego.length} × {conditionalSelected.document.profile.vehicle_dimensions_m.ego.width} m · target {conditionalSelected.document.profile.vehicle_dimensions_m.target.length} × {conditionalSelected.document.profile.vehicle_dimensions_m.target.width} m.</Typography>
+          <Typography variant="caption" component="div">
+            FOV/range candidate: {conditionalSelected.document.fov_range_opportunity?.time_s ?? "unavailable"} s
+            {conditionalSelected.document.fov_range_opportunity?.left_censored ? " (already in range in first recorded frame)" : ""}
+            {" · "}assumed response: {conditionalSelected.document.assumed_response_s ?? "unavailable"} s
+            {" · "}actual detection and occlusion: unavailable.
+          </Typography>
+          <Typography variant="caption" component="div">
+            {conditionalSelected.document.scenarios?.map((scenario) => `${scenario.id} (${scenario.deceleration_mps2} m/s²): ${scenario.sampled_overlap ? "sampled overlap" : "no sampled overlap"}`).join(" · ") || "Conditional result unavailable"}
+          </Typography>
+          <Typography variant="caption" component="div">Sampled fixed-heading model; actor reference points are assumed to be box centers and the target follows its archived trajectory. Not a legal or actual-detection conclusion. <a href={`${conditionalDocument?.evidenceUrl}&kind=conditional`} target="_blank" rel="noreferrer">Inputs and source hashes</a></Typography>
+          {conditionalSelected.document.fov_range_opportunity && timeOrS === "time" && timelineMaxSec > 0 &&
+            <Button size="small" onClick={() => seekTo(conditionalSelected.document.fov_range_opportunity!.time_s)}>Go to assumed-range candidate</Button>}
+          {typeof conditionalSelected.document.assumed_response_s === "number" && timeOrS === "time" && timelineMaxSec > 0 &&
+            <Button size="small" onClick={() => seekTo(conditionalSelected.document.assumed_response_s!)}>Go to assumed response</Button>}
+        </Box>
       )}
       <Menu open={askMenu !== null} onClose={() => setAskMenu(null)} anchorReference="anchorPosition"
         anchorPosition={askMenu ?? undefined}>
@@ -2564,7 +2625,7 @@ const Replayer = () => {
 
       <Stack direction="row" gap={1} sx={{ px: 1, flexShrink: 0 }}>
         {timeOrS === "time" && (
-          <Button size="small" startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
+          <Button size="small" disabled={motionLoading && clipTimePaused} startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
             onClick={() => dispatch(batchSlice.actions.setClipPaused(!store.getState().batch.clipPaused))}>
             {clipTimePaused ? "Play" : "Pause"}
           </Button>
@@ -2576,6 +2637,8 @@ const Replayer = () => {
         }}>Ask about this moment</Button>
         <ToggleButton size="small" value="actor-cards" selected={showActorCards}
           onChange={() => setShowActorCards((visible) => !visible)}>Vehicle cards</ToggleButton>
+        {conditionalSelected && <ToggleButton size="small" value="conditional-analysis" selected={showConditional}
+          onChange={() => setShowConditional((visible) => !visible)}>Conditional analysis</ToggleButton>}
         {showActorCards && <ToggleButtonGroup size="small" exclusive value={actorCardSide}
           aria-label="Vehicle card placement" onChange={(_, side) => { if (side) setActorCardSide(side); }}>
           <ToggleButton value="auto">Auto</ToggleButton>

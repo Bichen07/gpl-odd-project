@@ -65,7 +65,7 @@ export default function Saves(props: Props) {
 
   const { batchId, saves } = props;
   const [saveItems, setSaveItems] = useState<SavedTrajectoryAnalysis>(saves);
-  const [showCachedCopies, setShowCachedCopies] = useState(false);
+  const [managingSaves, setManagingSaves] = useState(false);
   const [loadingFilename, setLoadingFilename] = useState<string | null>(null);
   const [savingName, setSavingName] = useState<string>(
     new Date().toLocaleString("en", { timeZone: "Asia/Taipei" }),
@@ -342,19 +342,13 @@ export default function Saves(props: Props) {
             {trajectoryAnalysis != null && (
               <Stack direction="row" flexWrap="wrap" gap={1} alignItems="center">
                 <Typography variant="caption" color="text.secondary">
-                  Loaded analysis
-                  {activeSaveId != null ? ` (save #${activeSaveId})` : " (current run)"}
-                  {" — "}
-                  {Object.values(trajectoryAnalysis)[0]?.trials
-                    ? Object.keys(Object.values(trajectoryAnalysis)[0].trials).length
-                    : "?"}{" "}
-                  trials. Run Analysis again for latest Payload data, or unload
-                  below (saved files are not deleted).
+                  Loaded · {Object.values(trajectoryAnalysis)[0]?.trials
+                    ? Object.keys(Object.values(trajectoryAnalysis)[0].trials).length.toLocaleString()
+                    : "?"} trials
                 </Typography>
                 <Button
                   size="small"
-                  variant="outlined"
-                  color="warning"
+                  variant="text"
                   onClick={() => {
                     dispatch(batchSlice.actions.setTrajectoryAnalysis(null));
                     setActiveSaveId(null);
@@ -368,7 +362,7 @@ export default function Saves(props: Props) {
               </Stack>
             )}
           </Stack>
-          {saveItems != null && saveItems.length > 0 && (
+          {managingSaves && payloadSaves.length > 0 && (
             <Stack direction="row" gap={1} sx={{ mb: 1, width: "100%" }}>
               <LoadingButton
                 size="small"
@@ -425,40 +419,35 @@ export default function Saves(props: Props) {
                 <LoadingButton variant={activeSaveId === archivedDemoId ? "contained" : "text"} size="small"
                   loading={loadingFilename === localCaseName}
                   disabled={loadingFilename != null}
+                  aria-pressed={activeSaveId === archivedDemoId}
                   sx={{ textTransform: "none" }}
                   onClick={() => void loadLocalCase()}>
                   {localCaseName}
                 </LoadingButton>
                 <Typography variant="caption" color="text.secondary">
-                  Repository archive · {CASE_STUDY_3.run} · read-only
+                  Read-only · Fixed demo clustering
                 </Typography>
               </Stack>
             )}
-            <Typography variant="subtitle2">Payload saves</Typography>
-            <Typography variant="caption" color="text.secondary">
-              Click a save to load. A cached copy skips uniqueness recomputation.
-              Manual save:{" "}
-              <strong>Create New</strong> → <strong>save</strong>.
-            </Typography>
-            {pairedCaches.length > 0 && (
-              <Button size="small" sx={{ alignSelf: "flex-start", textTransform: "none" }}
-                aria-expanded={showCachedCopies}
-                onClick={() => {
-                  if (showCachedCopies) {
-                    const ids = new Set(pairedCaches.map((item) => String(item.id)));
-                    setSelectedSaveIds((previous) => new Set([...previous].filter((id) => !ids.has(id))));
-                  }
-                  setShowCachedCopies(!showCachedCopies);
+            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
+              <Typography variant="subtitle2">Payload saves</Typography>
+              {payloadSaves.length > 0 && (
+                <Button size="small" aria-expanded={managingSaves} onClick={() => {
+                  if (managingSaves) setSelectedSaveIds(new Set());
+                  setManagingSaves(!managingSaves);
                 }}>
-                {showCachedCopies ? "Hide" : "Show"} cached copies ({pairedCaches.length})
-              </Button>
-            )}
+                  {managingSaves ? "Done" : "Manage saves"}
+                </Button>
+              )}
+            </Stack>
             {payloadSaves.map((item, index) => {
-              if (!showCachedCopies && pairedCaches.includes(item)) return null;
+              if (!managingSaves && pairedCaches.includes(item)) return null;
               const saveId = String(item.id ?? index);
               const cachedCopy = isUniquenessDerivativeFilename(item.filename) ? undefined :
                 pairedCaches.find((entry) => entry.url &&
                   (entry.filename ?? "").toLowerCase() === uniquenessDerivativeFilename(item.filename).toLowerCase());
+              const isActive = activeSaveId === saveId ||
+                (!managingSaves && cachedCopy != null && activeSaveId === String(cachedCopy.id));
               const loadSave = async () => {
                 setLoadingFilename(item.filename);
                 try {
@@ -568,13 +557,14 @@ export default function Saves(props: Props) {
                   sx={{
                     px: 1,
                     py: 0.5,
-                    ...(activeSaveId === saveId || (!showCachedCopies && cachedCopy && activeSaveId === String(cachedCopy.id))
+                    ...(isActive
                       ? { borderColor: "primary.main", bgcolor: "action.hover" }
                       : {}),
                   }}
                 >
-                  <Checkbox
+                  {managingSaves && <Checkbox
                     size="small"
+                    slotProps={{ input: { "aria-label": `Select ${item.filename}` } }}
                     checked={selectedSaveIds.has(saveId)}
                     onChange={(_, checked) => {
                       setSelectedSaveIds((prev) => {
@@ -584,21 +574,19 @@ export default function Saves(props: Props) {
                         return next;
                       });
                     }}
-                  />
+                  />}
                   <Button
                     size="small"
-                    sx={{ flex: 1, justifyContent: "flex-start", textTransform: "none" }}
+                    sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", textAlign: "left", justifyContent: "flex-start", textTransform: "none" }}
                     disabled={loadingFilename != null}
+                    aria-pressed={isActive}
                     onClick={() => void loadSave()}
                   >
                     {loadingFilename === item.filename
                       ? "Loading…"
                       : item.filename}
                   </Button>
-                  {cachedCopy && !showCachedCopies && (
-                    <Typography variant="caption" color="text.secondary">Cached copy available</Typography>
-                  )}
-                  <IconButton
+                  {managingSaves && <IconButton
                     size="small"
                     color="error"
                     disabled={deletingSaves || loadingFilename != null}
@@ -642,7 +630,7 @@ export default function Saves(props: Props) {
                     }}
                   >
                     <DeleteOutline fontSize="small" />
-                  </IconButton>
+                  </IconButton>}
                 </Stack>
               );
             })}

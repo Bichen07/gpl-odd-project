@@ -147,9 +147,12 @@ def build_visibility_evidence(
     profile_hash = profile_sha256(profile)
     trajectory_hash = sha256_file(path)
     geo = dict(geometry or {})
-    coverage = str(geo.get("coverage") or "unavailable")
+    # A declaration alone cannot establish coverage of moving occluders.  This
+    # reader currently supports static polygons only, so it cannot establish
+    # complete line-of-sight evidence even if a caller says "complete".
+    coverage = "unavailable"
     coverage_source = str(geo.get("source") or "")
-    coverage_rationale = str(geo.get("rationale") or "No map/occluder coverage declaration was supplied.")
+    coverage_rationale = "Static and time-varying occluder coverage is not verified by this reader."
     static_occluders = list(geo.get("static_occluders") or [])
 
     ego = _read_actor_rows(path, ego_actor)

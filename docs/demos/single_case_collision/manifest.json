@@ -1,0 +1,28 @@
+{
+  "batch": 8,
+  "run": "6_cluster_s=0.5947",
+  "trial": "12152",
+  "schema_version": "phase-f-demo/v1",
+  "sources": [
+    {
+      "path": "results/batch8/6_cluster_s=0.5947/manifest.json",
+      "sha256": "350f91e5bc3aeafb9bc491ec0418527d33204cc0bcbf87d58bfcee7351f295e1"
+    },
+    {
+      "path": "results/batch8/6_cluster_s=0.5947/clustering/selectedClusteringResult.json",
+      "sha256": "182dc63458333bdee714e26f240b556b5aa7710f3ab35d3a20e28e87affc16af"
+    },
+    {
+      "path": "results/batch8/6_cluster_s=0.5947/cluster1/trial_12152/raw/trajectory.csv",
+      "sha256": "9f1de6cee9de52fb1544fdd58b0cba84dbdfddcb27648c0eeee48ca4c6716371"
+    },
+    {
+      "path": "results/batch8/6_cluster_s=0.5947/cluster1/trial_12152/processed/capability.yaml",
+      "sha256": "4c3ea2c4fe4b6c2acf035630a1547a28ad093264d9162d979dc4781a6898e0b5"
+    },
+    {
+      "path": "results/batch8/6_cluster_s=0.5947/cluster1/trial_12152/processed/visibility.yaml",
+      "sha256": "6e329a68132f0819ea9ab8189d9a5bc785123dd00170f48d7c764e6f56deda7f"
+    }
+  ]
+}

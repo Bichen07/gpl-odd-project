@@ -1,0 +1,27 @@
+{
+  "batches": [
+    8,
+    9
+  ],
+  "runs": [
+    "3_cluster_s=0.8032",
+    "6_cluster_s=0.5947",
+    "6_cluster_s=0.6113",
+    "4_cluster_s=0.7482"
+  ],
+  "schema_version": "phase-f-demo/v1",
+  "sources": [
+    {
+      "path": "results/scenario_comparisons/case2-case3-v2/comparison_index.json",
+      "sha256": "36ee55b81401c6b83d0470b7341c40a1636e8373945c04eefbd82614933f5762"
+    },
+    {
+      "path": "results/scenario_comparisons/case2-case3-v2/cross_scenario_summary.json",
+      "sha256": "8ccc2b1dcd7a5a5df701d6a78ee235de7f3e3c548f251fa6c4a6397674a626a2"
+    },
+    {
+      "path": "results/scenario_comparisons/case2-case3-v2/cross_scenario_features.csv",
+      "sha256": "7713d124257c6fb99161df38d8429fd66ec8095f7aa27c33d90a5c1b207a5f0e"
+    }
+  ]
+}

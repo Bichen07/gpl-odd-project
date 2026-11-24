@@ -39,7 +39,7 @@ def _trajectory(path: Path) -> None:
     )
 
 
-def test_complete_geometry_yields_derived_visibility_but_not_detection(tmp_path: Path):
+def test_unverified_complete_declaration_does_not_establish_visibility(tmp_path: Path):
     trajectory = tmp_path / "trajectory.csv"
     _trajectory(trajectory)
     evidence = build_visibility_evidence(
@@ -51,8 +51,7 @@ def test_complete_geometry_yields_derived_visibility_but_not_detection(tmp_path:
         geometry={"coverage": "complete", "source": "fixture-map", "rationale": "Complete synthetic map and occluder fixture.", "static_occluders": []},
     )
     assert evidence["fov_range_opportunity"]["status"] == "derived"
-    assert evidence["visibility_opportunity"]["status"] == "derived"
-    assert evidence["visibility_opportunity"]["value"] == 0.0
+    assert evidence["visibility_opportunity"]["status"] == "unavailable"
     assert evidence["perception"]["first_detected"]["status"] == "unavailable"
     output = tmp_path / "visibility.yaml"
     save_visibility_evidence(evidence, output)
@@ -86,6 +85,7 @@ def test_profile_window_is_conditional_and_does_not_change_primary_verdict(tmp_p
         profile=_profile(),
         geometry={"coverage": "complete", "source": "fixture-map", "rationale": "Complete synthetic map and occluder fixture."},
     )
+    evidence["visibility_opportunity"] = {"status": "derived", "value": 0.0}
     result = evaluate_profile_response_window(
         visibility=evidence,
         collision_time={"value": 5.0, "unit": "s", "status": "derived"},

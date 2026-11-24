@@ -1,8 +1,15 @@
 # Phase D — Approved analysis tools
 
-**Status** · `complete` · Lab policy accepted by the user · Phase C baseline `d676eec`
+**Status** · `complete` · Lab policy accepted by the user · Commit `9b89103` · Phase C baseline `d676eec`
 
 **Scope** · R04, R11, R17–R18 · [Plan](1016-1020implement_plan.md#6-phase-d--constrained-agent-tools)
+
+
+## Current checkpoint — 2026-11-10
+
+- **Usable in approved lab scope:** Preview and explicit one-time confirmation for marker navigation, local Markdown evidence export and single-trial collision-window analysis. Evidence queries and proposals can run without a model key; approval policies and boundaries are documented below.
+- **Open:** User laptop checks remain available; playback-dependent checks should follow resolution of the Phase B regression. Shared deployment needs authenticated identity; arbitrary simulation, shell access and unapproved writes are not delivered.
+- **Design basis:** [Shen et al.](https://arxiv.org/abs/2109.03506) distinguishes human interaction and view transformation. The preview, confirmation and short-lived session policy are project-specific safeguards, not requirements validated by the survey. Browser/API checks demonstrate selected flows, not a human-factors study.
 
 ## Delivered
 

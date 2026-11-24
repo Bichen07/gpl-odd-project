@@ -551,6 +551,10 @@ export default function AnalyzeClient({
     URL.revokeObjectURL(url);
   };
 
+  if (!config && activeTab === TAB.CROSS_SCENARIO) {
+    return <ScenarioComparison />;
+  }
+
   if (loadError) {
     return (
       <Container sx={{ py: 4 }}>

@@ -1724,6 +1724,16 @@ export default function PerEgoSelection({
             return (
               <Stack
                 key={`clustering-result-${index}`}
+                role="button"
+                tabIndex={0}
+                aria-pressed={results[index] === clusteringResult}
+                aria-label={`Select clustering ${resultFolderKey(result, index) || "without a run label"}, result ${index + 1}, ${statusLabel}`}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    event.currentTarget.click();
+                  }
+                }}
                 onClick={() => {
                   console.log(result);
                   dispatch(
@@ -1773,6 +1783,9 @@ export default function PerEgoSelection({
                   },
                 }}
               >
+                <Typography variant="caption" sx={{ width: "100%", color: "text.secondary", mb: 0.25 }}>
+                  {resultFolderKey(result, index) || "No run label"} · #{index + 1}
+                </Typography>
                 <Tooltip
                   key={index}
                   sx={{

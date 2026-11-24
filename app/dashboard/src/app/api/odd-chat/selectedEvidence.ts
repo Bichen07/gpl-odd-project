@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import type { AnalysisState } from "@/app/_shared/utils/analysisState";
 import { requestedReplayerTime, type GuidedAnswer } from "@/app/_shared/utils/guidedQa";
 import { readClusteringSnapshot } from "@/app/api/_lib/clusteringSnapshot";
-import { readEvidenceFile, readSupportingTrialEvidence } from "@/app/api/_lib/trialEvidenceFiles";
+import { readConditionalTrialEvidence, readEvidenceFile, readSupportingTrialEvidence } from "@/app/api/_lib/trialEvidenceFiles";
 
 export function readIndexedAnnotations(runDir: string, batchId: string, run: string, trialId: string, egoName: string) {
   const root = realpathSync(runDir);
@@ -106,6 +106,26 @@ export function trialSensitivityAnswer(runDir: string, state: AnalysisState): Re
   if (!trialId) return { ...base, answer: "Select one trial to compare its illustrative assumptions." };
   try {
     const { root, cluster, citation, evidenceSha256 } = readIndexedAnnotations(runDir, state.batchId, state.run, trialId, state.egoName);
+    try {
+      const conditional = readConditionalTrialEvidence(root, cluster, trialId);
+      const lines = conditional.artifacts.map(({ document }) => {
+        const entry = document.fov_range_opportunity;
+        const opportunity = Number.isFinite(entry?.time_s)
+          ? `${entry.time_s} s${entry.left_censored ? " (first recorded frame; earlier entry unknown)" : ""}` : "unavailable";
+        const scenarios = Array.isArray(document.scenarios) ? document.scenarios.map((row: { id?: string; sampled_overlap?: boolean }) =>
+          `${row.id}: ${row.sampled_overlap === true ? "sampled overlap" : row.sampled_overlap === false ? "no sampled overlap" : "unavailable"}`).join(", ") : "unavailable";
+        return `${document.profile.profile_id} (assumed): range candidate ${opportunity}; assumed response ${document.assumed_response_s ?? "unavailable"} s; ${scenarios}.`;
+      });
+      return {
+        ...base,
+        answer: [`Trial ${trialId} · conditional sampled counterfactuals (assumed profiles)`, ...lines].join("\n"),
+        citations: [{ label: `Trial ${trialId} · conditional profiles and input sources`, href: `${citation.href}&kind=conditional` }],
+        evidenceSha256,
+        artifactHashes: { [conditional.relative]: conditional.indexSha256, ...Object.fromEntries(conditional.artifacts.map((a) => [a.relative, a.sha256])) },
+        limitations: ["Actual detection and occlusion are unavailable. Profiles and vehicle dimensions are assumed; actor reference points are treated as rectangle centers. The other actor follows its archived trajectory; sampled overlap is not a legal or unconditional avoidability conclusion."],
+        suggestions: ["Summarize trial evidence"],
+      };
+    } catch { /* Existing packs may only have the legacy stopping-distance sensitivity. */ }
     const card = readSupportingTrialEvidence(root, cluster, trialId, "capability");
     const profile = card.document.illustrative_assumptions;
     const sensitivity = profile?.sensitivity;

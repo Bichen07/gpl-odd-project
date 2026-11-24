@@ -199,7 +199,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const [scatterplot, setScatterPlot] = useState<ReturnType<
     typeof createScatterplot
   > | null>(null);
-  const scatterplotAliveRef = useRef(false);
+  const livePlotRef = useRef<ReturnType<typeof createScatterplot> | null>(null);
   const ctrlHeldRef = useRef(false);
   const ctrlHighlightGestureRef = useRef(false);
   const suppressDeselectRef = useRef(false);
@@ -231,12 +231,12 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   }, []);
 
   const safeScatterplotSet = useCallback(
-    (props: Record<string, unknown>) => {
-      if (!scatterplotAliveRef.current || scatterplot == null) return;
+    async (props: Record<string, unknown>) => {
+      if (scatterplot == null || livePlotRef.current !== scatterplot) return;
       try {
-        scatterplot.set(props);
-      } catch {
-        scatterplotAliveRef.current = false;
+        await scatterplot.set(props);
+      } catch (error) {
+        if (livePlotRef.current === scatterplot) console.error("Scatterplot settings failed", error);
       }
     },
     [scatterplot],
@@ -569,7 +569,8 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     });
 
     setScatterPlot(plot);
-    scatterplotAliveRef.current = true;
+    livePlotRef.current = plot;
+    suppressDeselectRef.current = false;
 
     // --- Middle-mouse-button panning ---------------------------------------
     // The left mouse button is reserved for selection (mouseMode "lasso"), so
@@ -586,7 +587,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     let ctrlHighlightDown: { x: number; y: number } | null = null;
 
     const findNearestTrialId = (clientX: number, clientY: number) => {
-      if (panCanvas == null || !scatterplotAliveRef.current) return null;
+      if (panCanvas == null || livePlotRef.current !== plot) return null;
       const trialOrder = globalStorage.trialOrder[egoName] ?? [];
       const rect = panCanvas.getBoundingClientRect();
       const localX = clientX - rect.left;
@@ -733,7 +734,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     });
 
     return () => {
-      scatterplotAliveRef.current = false;
+      if (livePlotRef.current === plot) livePlotRef.current = null;
       removeRightClickTrace();
       panCanvas?.removeEventListener("mousedown", onPanMouseDown);
       panCanvas?.removeEventListener("mousedown", onSelectMouseDown);
@@ -830,7 +831,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
   const drawPoints = useCallback(
     _.debounce(
-      (
+      async (
         trajectoryAnalysis: TrajectoryAnalysisResponse | null,
         scatterplot: ReturnType<typeof createScatterplot>,
         points: number[][],
@@ -844,6 +845,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
         selectedSafetyBoundaryMetric?: CriticalityMetric | null,
         medoidTrialIds: Set<string> = new Set(),
       ) => {
+        if (livePlotRef.current !== scatterplot) return;
         const newPoints = points;
         const filteredIndices = [];
         const selectedIndices = [];
@@ -930,32 +932,31 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
           // newPoints[i][3] = labelNumber;
           // newPoints[i][3] = passed ? 0 : 1;
         }
-        if (!scatterplotAliveRef.current) {
-          return;
-        }
         try {
           suppressDeselectRef.current = true;
-          const selectIndices = selectedIndices;
-          scatterplot.draw(newPoints, {
+          await scatterplot.draw(newPoints, {
             spatialIndex,
             filter: filteredIndices,
-            select: selectIndices,
+            select: selectedIndices,
           });
-          // Force marker SVG to re-render after draw; first highlight click
-          // otherwise paints before points exist (getScreenPosition → null).
-          setPointsDrawnEpoch((n) => n + 1);
-        } catch {
-          scatterplotAliveRef.current = false;
+          if (livePlotRef.current === scatterplot) setPointsDrawnEpoch((n) => n + 1);
+        } catch (error) {
+          if (livePlotRef.current === scatterplot &&
+              !(error instanceof Error && error.message.startsWith("Ignoring draw call"))) {
+            console.error("Scatterplot draw failed", error);
+          }
         } finally {
-          queueMicrotask(() => {
-            suppressDeselectRef.current = false;
-          });
+          if (livePlotRef.current === scatterplot) suppressDeselectRef.current = false;
         }
       },
       100
     ),
     []
   );
+
+  useEffect(() => () => {
+    drawPoints.cancel();
+  }, [drawPoints, scatterplot]);
 
   // create and draw points
   useEffect(() => {
@@ -1042,7 +1043,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
   // update points
   useEffect(() => {
-    if (scatterplot == null) {
+    if (scatterplot == null || livePlotRef.current !== scatterplot) {
       return;
     }
     console.log("UPDATE POINTS MFPCA");

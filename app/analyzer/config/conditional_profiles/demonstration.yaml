@@ -1,0 +1,62 @@
+schema_version: conditional-profile/v1
+profile_id: demonstration-v1
+status: assumed
+rationale: Illustrative sensitivity experiment; not recorded or calibrated for this
+  vehicle.
+applicability: Archived simulation trajectories; straight-line longitudinal demonstrator
+  only.
+visibility:
+  horizontal_fov_deg:
+    value: 120.0
+    unit: deg
+    status: assumed
+    source: user-approved illustrative assumption
+  near_range_m:
+    value: 0.0
+    unit: m
+    status: assumed
+    source: user-approved illustrative assumption
+  far_range_m:
+    value: 40.0
+    unit: m
+    status: assumed
+    source: user-approved illustrative assumption
+response_delay_s:
+  value: 0.5
+  unit: s
+  status: assumed
+  source: user-approved illustrative assumption
+vehicle_dimensions_m:
+  ego:
+    length: 4.5
+    width: 1.8
+    status: assumed
+    source: illustrative project assumption
+  target:
+    length: 4.5
+    width: 1.8
+    status: assumed
+    source: illustrative project assumption
+scenarios:
+- id: maintain_speed
+  deceleration:
+    value: 0.0
+    unit: m/s^2
+    status: assumed
+    source: illustrative baseline
+- id: brake_5
+  deceleration:
+    value: 5.0
+    unit: m/s^2
+    status: assumed
+    source: https://unece.org/sites/default/files/2024-04/R152r2E.pdf
+    rationale: AEBS braking demand in specified tests; not actual vehicle deceleration
+      or proof of compliance.
+- id: brake_8_2
+  deceleration:
+    value: 8.2
+    unit: m/s^2
+    status: assumed
+    source: simulation/ros/src/rss/data/parameters.yaml
+    rationale: Project RSS configuration; not bound to this archived trial.
+    source_sha256: 1c5fea62902c6a04b0c50a7a3fba61f31774db16002645c5b4d4123650f2eed4

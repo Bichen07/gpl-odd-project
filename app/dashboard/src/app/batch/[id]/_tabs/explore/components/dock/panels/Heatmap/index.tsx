@@ -62,10 +62,6 @@ import {
 import { DockLayoutContext } from "../../index";
 import { useParams } from "next/navigation";
 import axios from "axios";
-import {
-  BatchImages,
-  getBatchImages,
-} from "@/app/_shared/graphql/queries/batches";
 import { postDocument } from "@/app/_shared/graphql/queries/documents";
 import { interactionSlice } from "../../../../redux/slices/interaction";
 import {
@@ -242,7 +238,6 @@ export default function TrajectoryHeatmap() {
     return result;
   });
 
-  const [batchImages, setBatchImages] = useState<BatchImages | null>(null);
   const [userScaleX, setUserScaleX] = useState(heatmapGlobalScaleX);
   const [userScaleY, setUserScaleY] = useState(heatmapGlobalScaleY);
   const [fullImageWidth, setFullImageWidth] = useState(0);
@@ -268,15 +263,6 @@ export default function TrajectoryHeatmap() {
       ].clustering.findIndex((v) => v === clusteringResult["ITRILatest"]);
       return { ITRI: index, ITRILatest: index2 };
     }, [clusteringResult, trajectoryAnalysis]);
-
-  useEffect(() => {
-    const loadBatchImages = async () => {
-      const results = await getBatchImages({ id: Number(params["id"]) });
-      setBatchImages(results);
-      // setBatchImages({ id: "", images: [] });
-    };
-    loadBatchImages();
-  }, []);
 
   useEffect(() => {
     setUserScaleX(heatmapGlobalScaleX);

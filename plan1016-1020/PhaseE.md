@@ -4,7 +4,22 @@
 
 **Resume point** · The local producer, hash-validating read-only API, and a Cross-scenario Dashboard tab are implemented. Unit/type checks and a live route invocation pass. Chromium verified both Batch 8 and Batch 9 through the Analysis tab. The compatibility review exercised synthetic mismatches without enrolling unapproved archives. The [handoff](1110progress.md#phase-e-resume-order) records source fingerprints, the archive map-name discrepancy, and remaining deliverables.
 
+
+## Current checkpoint — 2026-11-10
+
+- **Usable:** Approved Case Study 2/3 view presents two distinct populations, deduplicates three Batch 8 clusterings, shows their sampled ranges and links each native boundary. Browser and hash checks covered Batch 8/9.
+- **Open:** The user can review both native links on the laptop. Batch 7's delay unit and per-run AVS software/configuration identity are unresolved. Batch 8/9 speed ranges do not overlap; no combined, certified or higher-dimensional AVS boundary has been established.
+- **Design basis:** [Tableau Pulse insights](https://help.tableau.com/current/online/en-us/pulse_insights_platform_insight_types.htm) is a product example of concise generated insights with further exploration; the panel adapts the idea of overview followed by expandable run details. [Shen et al.](https://arxiv.org/abs/2109.03506) motivates separating representation and interaction. Neither source proves our compatibility rules or that this layout is optimal; clarity and accessibility need task-based review.
+
 ## Implementation and verification
+
+### Dashboard follow-up and AVS provenance
+
+- The direct Dashboard entry is `/batch/8?section=cross-scenario` or `/batch/9?section=cross-scenario`. It works without a selected clustering. The approved comparison uses archived trial inputs/outcomes, verified run manifests and native boundary exports. Medoid prose, parameter-pair analysis and cluster summaries are optional.
+- The panel shows the combined-boundary decision first, followed by one row per distinct population. Expand **Run-pair details** to see the six run-level checks and their links. **Open native boundary JSON** opens the specific run and verifies the source SHA-256.
+- The Case Study 2 and 3 archives each use the ITRI label and archived Ego ID 1 across all 2,980 and 3,869 trials respectively. The lab Payload service also lists Ego 1 for both batches. The public Payload service lists Ego 2 for both batches. Both Ego records have the name ITRI and only ID, name and timestamps. The two deployments use distinct ID namespaces. Each deployment also assigns different sessions to Batches 8 and 9. These facts establish a shared label or reference within each archive or service. They leave runtime AVS build and configuration unavailable.
+- The panel does not automatically authenticate AVS identity against Payload. A future AVS-specific combined boundary must require a run-bound software or container digest and configuration digest, with vehicle and sensor setup and simulator provenance where applicable. Unknown or unequal identity blocks pooling. Higher-dimensional estimation also needs an aligned outcome and features with joint trial coverage. Separate speed ranges across the same two axes do not add a dimension.
+- Chromium verified Batch 8 and 9 through the direct entry without a selected clustering. Both showed the AVS limitation, kept six pair decisions collapsed, and exposed three duplicate-cohort and three no-common-speed-support decisions on expansion. Each population’s native export returned its own batch and matched the indexed SHA-256. Dashboard TypeScript passed.
 
 - [x] Keep native scenario spaces intact and add an explicit feature-alignment contract.
 - [x] Resolve comparison members by Analyzer manifest identity, native parameter schema, and input hashes. Treat archive and Payload save filenames as display metadata. Report incompatible or incomplete source coverage before aggregating.

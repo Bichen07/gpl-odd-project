@@ -268,7 +268,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const [scatterplot, setScatterPlot] = useState<ReturnType<
     typeof createScatterplot
   > | null>(null);
-  const scatterplotAliveRef = useRef(false);
+  const livePlotRef = useRef<ReturnType<typeof createScatterplot> | null>(null);
   const ctrlMergeRef = useRef(false);
   const ctrlHighlightGestureRef = useRef(false);
   const suppressDeselectRef = useRef(false);
@@ -282,13 +282,12 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   clusteringResultRef.current = clusteringResult;
 
   const safeScatterplotSet = useCallback(
-    (props: Record<string, unknown>) => {
-      if (!scatterplotAliveRef.current || scatterplot == null) return;
+    async (props: Record<string, unknown>) => {
+      if (scatterplot == null || livePlotRef.current !== scatterplot) return;
       try {
-        scatterplot.set(props);
-      } catch {
-        // regl-scatterplot throws if destroy() already ran.
-        scatterplotAliveRef.current = false;
+        await scatterplot.set(props);
+      } catch (error) {
+        if (livePlotRef.current === scatterplot) console.error("Scatterplot settings failed", error);
       }
     },
     [scatterplot],
@@ -315,18 +314,6 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       window.removeEventListener("blur", onWindowBlur);
     };
   }, []);
-
-  const safeScatterplotDraw = useCallback(
-    (...args: Parameters<NonNullable<typeof scatterplot>["draw"]>) => {
-      if (!scatterplotAliveRef.current || scatterplot == null) return;
-      try {
-        scatterplot.draw(...args);
-      } catch {
-        scatterplotAliveRef.current = false;
-      }
-    },
-    [scatterplot],
-  );
 
   const [points, setPoints] = useState<number[][]>([]);
   const highlightMarkers = useMemo(() => {
@@ -481,23 +468,23 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     if (!rect.width || !rect.height) {
       return;
     }
-    (scatterplot as { set: (props: Record<string, unknown>) => void }).set({
+    void safeScatterplotSet({
       aspectRatio: rect.width / rect.height,
     });
-  }, [scatterplot, svgParentSize.width, svgParentSize.height]);
+  }, [scatterplot, safeScatterplotSet, svgParentSize.width, svgParentSize.height]);
 
   useEffect(() => {
     if (
       globalStorage.camera != null &&
-      scatterplot != null &&
+      scatterplot != null && livePlotRef.current === scatterplot &&
       globalStorage["mouseOnPanel"].split("_")[0] !== egoName
     ) {
-      // scatterplot.t
-      // safeScatterplotSet({"lassoLongPressTime"})
-      scatterplot.zoomToLocation(
+      void scatterplot.zoomToLocation(
         [globalStorage.camera.x, globalStorage.camera.y],
         globalStorage.camera.distance,
-      );
+      ).catch((error) => {
+        if (livePlotRef.current === scatterplot) console.error("Scatterplot zoom failed", error);
+      });
     }
   }, [globalStorage.camera]);
 
@@ -692,7 +679,8 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     });
 
     console.log("SET NEW SCATTER PLOT");
-    scatterplotAliveRef.current = true;
+    livePlotRef.current = plot;
+    suppressDeselectRef.current = false;
     setScatterPlot(plot);
 
     // --- Middle-mouse-button panning ---------------------------------------
@@ -713,7 +701,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     } | null = null;
 
     const findNearestTrialId = (clientX: number, clientY: number) => {
-      if (panCanvas == null || !scatterplotAliveRef.current) return null;
+      if (panCanvas == null || livePlotRef.current !== plot) return null;
       const trialOrder = globalStorage.trialOrder[egoName] ?? [];
       const rect = panCanvas.getBoundingClientRect();
       const localX = clientX - rect.left;
@@ -863,7 +851,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
     return () => {
       console.log("plot destoryed");
-      scatterplotAliveRef.current = false;
+      if (livePlotRef.current === plot) livePlotRef.current = null;
       removeRightClickTrace();
       panCanvas?.removeEventListener("mousedown", onPanMouseDown);
       panCanvas?.removeEventListener("mousedown", onSelectMouseDown);
@@ -1038,7 +1026,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
   const drawPoints = useCallback(
     _.debounce(
-      (
+      async (
         trajectoryAnalysis: TrajectoryAnalysisResponse | undefined | null,
         trials: Trial[],
         scatterplot: ReturnType<typeof createScatterplot>,
@@ -1054,6 +1042,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
         showPoints: boolean = true,
         medoidTrialIds: Set<string> = new Set(),
       ) => {
+        if (livePlotRef.current !== scatterplot) return;
         console.log("DRAW POINTS PARAMERTER SPACE");
 
         const newPoints = points;
@@ -1159,30 +1148,31 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             newPoints[i][3] = 10;
           }
         }
-        if (!scatterplotAliveRef.current) {
-          return;
-        }
         try {
           suppressDeselectRef.current = true;
-          const selectIndices = selectedIndices;
-          scatterplot.draw(points, {
+          await scatterplot.draw(points, {
             spatialIndex,
             filter: filteredIndices,
-            select: selectIndices,
+            select: selectedIndices,
           });
-          setPointsDrawn(true);
-        } catch {
-          scatterplotAliveRef.current = false;
+          if (livePlotRef.current === scatterplot) setPointsDrawn(true);
+        } catch (error) {
+          if (livePlotRef.current === scatterplot &&
+              !(error instanceof Error && error.message.startsWith("Ignoring draw call"))) {
+            console.error("Scatterplot draw failed", error);
+          }
         } finally {
-          queueMicrotask(() => {
-            suppressDeselectRef.current = false;
-          });
+          if (livePlotRef.current === scatterplot) suppressDeselectRef.current = false;
         }
       },
       100,
     ),
     [],
   );
+
+  useEffect(() => () => {
+    drawPoints.cancel();
+  }, [drawPoints, scatterplot]);
 
   // create and draw points
   useEffect(() => {
@@ -1301,7 +1291,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
   // update points
   useEffect(() => {
-    if (scatterplot == null || points.length === 0) {
+    if (scatterplot == null || livePlotRef.current !== scatterplot || points.length === 0) {
       return;
     }
     console.log("UPDATE PARAM");

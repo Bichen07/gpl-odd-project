@@ -1,0 +1,20 @@
+schema_version: safety-background-registry/v1
+sources:
+  nhtsa_sgo:
+    title: NHTSA Standing General Order on Crash Reporting
+    url: https://www.nhtsa.gov/laws-regulations/standing-general-order-crash-reporting
+    jurisdiction: United States
+    version: Third amended General Order, effective June 16, 2025
+    status: reviewed_background
+    scope: Certain crashes involving vehicles with ADS or Level 2 ADAS, reported by identified entities.
+    allowed_use: Identify useful incident context fields and discuss the limits of reported crash data.
+    limitations:
+      - Incident reports can contain incomplete or unverified information.
+      - Counts are not normalized for exposure, such as miles driven or operational design domains.
+      - Reporting criteria and access to crash data can differ.
+    selected_trial_evidence: false
+  vscc_type_approval:
+    title: VSCC type approval background
+    jurisdiction: Taiwan
+    status: pending_applicable_document_review
+    selected_trial_evidence: false

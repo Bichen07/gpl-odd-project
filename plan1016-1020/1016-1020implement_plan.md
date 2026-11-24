@@ -1,5 +1,13 @@
 # Detailed Implementation Plan: Evidence-Grounded Human–AI Visual Analytics
 
+## Phase A extension — conditional analysis (approved, implementation in progress)
+
+Use the trajectory and a versioned, source-labelled illustrative perception/response/braking profile to calculate sampled FOV/range opportunity and fixed-heading longitudinal counterfactual overlap with the other actor's archived trajectory. Keep results in separate profile-identified artifacts; left-censored first-frame observations, unknown occlusion and discrete-frame limits must be explicit. Keep the primary `insufficient_data` verdict independent. An assumed result is not actual detection, legal responsibility or certification.
+
+The selected trial, run, source hashes and profile hash must be verified before results are exposed in Replayer, Q&A, agent or optional medoid input. Preserve `action_annotations.yaml`, existing `medoid_trial.yaml` readers and old saves. Record integration status and evidence in [Phase A](PhaseA.md), [Phase B](PhaseB.md) and [progress](1110progress.md). The approved work includes Dashboard, Q&A, medoid integration, and tests; the current local calculator is not completion of that scope.
+
+Reference boundaries: [esmini ideal sensor](https://esmini.github.io/monolith.html) provides an FOV/range method but not a validated perception system; [PEM](https://arxiv.org/abs/2302.11919) is a later calibration direction. [VSCC's published standards page](https://www.vscc.org.tw/Home/Content/3505) identifies the relevant Taiwan vehicle safety standards; the attachment and its applicability remain to be reviewed. [NHTSA SGO](https://www.nhtsa.gov/laws-regulations/standing-general-order-crash-reporting) and [SCI](https://www.nhtsa.gov/research-data/special-crash-investigations-sci) provide background and example cases, not run-bound evidence. SGO reports may be incomplete, unverified or duplicated and cannot establish a rate without exposure data.
+
 ## 1. Purpose, authority, and current baseline
 
 This is the single delivery plan for the 27 requirements in [the meeting record](1016-1020meeting.md). It incorporates the feasibility audit, research decisions, and phase gates from the [historical meeting plan](1016-1020meeting_plan.md). The meeting record remains the requirement authority.
@@ -920,6 +928,10 @@ Measure schema-validity, citation precision/recall, unsupported-claim rate, phys
 **Current data limitation.** Case Study 1 / Batch 7 is not enrolled: its archive declares `OncomingStartDelay` in metres while the scenario template uses a time-valued condition delay. Do not align it until the source unit is resolved. Packaged XODR identity alone does not prove which map was loaded in a historical trial; runtime map, topology, and simulator/vehicle configuration stay unavailable unless a run-bound source establishes them.
 
 ### 9.3 Dashboard behaviour and acceptance evidence
+
+The current Dashboard comparison uses archived trial inputs, outcomes and native exports. Medoid analysis, parameter-pair analysis and cluster summary output are optional. The direct Cross-scenario entry can open before a clustering is selected.
+
+A combined boundary for one AVS is a separate estimand. Before adding that computation, require a run-bound software or container digest and configuration digest for each cohort, with comparable vehicle, sensor and simulator provenance. Reject pooling when identity is unavailable or incompatible. A shared Payload Ego ID or name does not establish runtime identity. After the identity gate, require aligned feature and KPI semantics, a declared target domain and adequate joint sampling for the proposed dimensions. Keep unsupported regions visible as gaps. The approved Batch 8/9 implementation remains a side-by-side coverage audit.
 
 The local input audit in [PhaseE.md](PhaseE.md) provides two initial fixtures. Batch 8 reruns use one cohort and should exercise the duplicate-cohort guard. Batch 8 versus Batch 9 uses the same scenario template but disjoint sampled speed ranges and should exercise the missing-common-support guard. Case Study 1 supplies a different template, with a unit conflict to resolve before inclusion.
 

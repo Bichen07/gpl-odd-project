@@ -37,6 +37,10 @@ Keep this to one to three checks the user can perform now. Record completion and
 
 **Compatibility** · {When a format or UI changes, state which old inputs still work, how new and old readers coexist, and the test/rollback gate for retiring either path.}
 
+**Artifact ownership** · {For each file, name the writer, reader, storage location, stable identity, and whether it is an original input, generated evidence, model output, or user interaction. Record any migration or verification of equivalence between sources.}
+
+**Output verification** · {Verify a real producer and reader. For an indexed artifact, check schema, source identity, and hash. For a rebuild, record its exact destination, what was replaced or preserved, whether it can update a canonical remote reference, and whether a concurrent read can observe a partial run.}
+
 **Handoff and gate** · {Requirement → output/test trace, limits, and what the next phase can read. When required checks pass, record the outcome and commit the phase separately before continuing. If a material decision or required check is open, state exactly what is needed and why it blocks the next phase. Routine reviewer checks may remain open.}
 
 Update this record after meaningful changes. Keep failed or reverted attempts in the appendix only when they affect reproducibility or the next decision. Use links for lengthy logs and inventories. For a future phase, describe intended work under `planned`. Follow the phase gates in [§16 of the implementation plan](1016-1020implement_plan.md#16-mandatory-per-phase-record-and-user-verification-protocol).

@@ -1,0 +1,28 @@
+{
+  "batch": 8,
+  "run": "3_cluster_s=0.8032",
+  "trial": "8026",
+  "schema_version": "phase-f-demo/v1",
+  "sources": [
+    {
+      "path": "data/paper_casestudies/case3/casestudy3.zip",
+      "sha256": "bdd797072ddad6e81439cae15a5da519622c162acecbe45fd77dc85a15a24ad8"
+    },
+    {
+      "path": "data/paper_casestudies/case3/trajectories-249.zip",
+      "sha256": "83c3f04321c5a842476283c65805108170103ea0a9c42704bad60f5bfbb8a6ac"
+    },
+    {
+      "path": "results/batch8/3_cluster_s=0.8032/manifest.json",
+      "sha256": "5c02f89967a281ee4e67e1a1dfbc010b919ae1072a2a11c5d4bb8085e050d2ce"
+    },
+    {
+      "path": "results/batch8/3_cluster_s=0.8032/clustering/selectedClusteringResult.json",
+      "sha256": "e1a5f40ea7db09cec462b0cf6884c6ec173fb4d98cc0a156ea20bfaf8256f506"
+    },
+    {
+      "path": "results/batch8/3_cluster_s=0.8032/cluster0/processed/action_annotations.yaml",
+      "sha256": "57fc2068c69bff5a4b0bc389d25878a33b432928c96a764d05ed30d20e30df8b"
+    }
+  ]
+}

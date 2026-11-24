@@ -26,6 +26,7 @@ from .cluster_interpretation_pipeline import (
 )
 from .cluster_interpreter import ClusterInterpreter
 from .cluster_stats import cluster_label_value, trials_in_cluster_data
+from .conditional_medoid import load_conditional_medoid
 from .llm_factory import (
     DEFAULT_MODEL,
     api_key_env_hint,
@@ -812,6 +813,18 @@ def run_split_analysis(
                     trial_context=ctx or "(no description)",
                 )
             )
+            # Conditional evidence uses the source trajectory clock. Do not mix
+            # it with a differently rebased or unknown medoid timeline.
+            conditional = load_conditional_medoid(cluster_dir, medoid_tid) if clip_start == 0 else None
+            if conditional:
+                prompt += (
+                    "\n\nOPTIONAL CONDITIONAL EVIDENCE (all profiles are assumed; "
+                    "not actual detection, intent, legal liability or unconditional avoidability). "
+                    "If mentioned, state the profile and limitations and never turn its "
+                    "hypothetical times or sampled outcomes into recorded facts. "
+                    "Do not compute or invent any values.\n" +
+                    json.dumps(conditional, ensure_ascii=False, sort_keys=True)
+                )
             bev = collect_bev_snapshot_paths(
                 cluster_dir, max_llm_snapshots=max_llm_snapshots
             )

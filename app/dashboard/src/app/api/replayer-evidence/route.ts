@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { parse } from "yaml";
 import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import { ClusteringSnapshotError, readClusteringSnapshot } from "../_lib/clusteringSnapshot";
-import { readSupportingTrialEvidence } from "../_lib/trialEvidenceFiles";
+import { readConditionalTrialEvidence, readSupportingTrialEvidence } from "../_lib/trialEvidenceFiles";
 
 export const dynamic = "force-dynamic";
 const files = {
@@ -13,6 +13,7 @@ const files = {
   action: "action.yaml",
   capability: "capability.yaml",
   visibility: "visibility.yaml",
+  conditional: "conditional_analysis.index.json",
 } as const;
 
 export async function GET(request: NextRequest) {
@@ -55,6 +56,11 @@ export async function GET(request: NextRequest) {
     const document = parse(annotationBytes.toString("utf8"));
     if (document.schema_version !== "action-annotations/v1" || String(document.trial_id) !== trial) {
       return NextResponse.json({ status: "unavailable" }, { status: 404 });
+    }
+    if (kind === "conditional") {
+      if (!indexedCluster || !index) return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
+      const result = readConditionalTrialEvidence(runDir, cluster, trial);
+      return NextResponse.json({ status: "ok", ...result });
     }
     const supporting = (name: "capability" | "visibility") =>
       readSupportingTrialEvidence(runDir, cluster, trial, name);
