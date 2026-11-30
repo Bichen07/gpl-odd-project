@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 import yaml
 
 from action_annotation_schema import SCHEMA_VERSION, validate_action_annotations
-from cluster_paths import atomic_text_output
+from cluster_paths import atomic_text_output, resolve_path, trial_pack_dir
 
 
 def index_run_annotations(run_dir: Path, manifest: Dict[str, Any]) -> None:
@@ -18,9 +18,13 @@ def index_run_annotations(run_dir: Path, manifest: Dict[str, Any]) -> None:
         label = str(cluster.get("label"))
         if not label.isascii() or not label.isdecimal():
             continue
-        relative = Path(f"cluster{label}") / "processed" / "action_annotations.yaml"
-        artifact = run_dir / relative
         try:
+            cluster_root = run_dir / f"cluster{label}"
+            canonical = trial_pack_dir(cluster_root, cluster.get("trial_id"), medoid=True)
+            artifact = resolve_path(canonical if canonical.is_dir() else cluster_root, "action_annotations.yaml", must_exist=True)
+            if artifact is None:
+                continue
+            relative = artifact.relative_to(run_dir)
             if artifact.resolve() != run_dir.resolve() / relative:
                 continue
             data = artifact.read_bytes()

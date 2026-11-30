@@ -2,11 +2,24 @@
 
 ## Phase A extension — conditional analysis (approved, implementation in progress)
 
+The whole-trial check looks at all available actors, opens matching indexed evidence and reports the replay baseline in Replayer. Single-trial selection runs local analysis automatically. **Request AI review** uses Model setup. The local batch command writes a separate triage index without creating a Dashboard save. See [method and test results](PhaseA.md#whole-trial-assessment) and [user checklist](PhaseB.md#editable-liability-attribution).
+
+
+Input-contract increment: a prototype validates local manifest/event and actor-association file hashes, run/trial identity and clock/frame, and exposes evidence separately without changing the existing verdict. Existing profile adapters are available. Source correctness and identity still require independent verification, and recorded-event timing is not yet used in analysis. The remaining implementation and checks are in [Phase A](PhaseA.md) and the [prototype input description](PhaseA_evidence_inputs.md).
+
 Use the trajectory and a versioned, source-labelled illustrative perception/response/braking profile to calculate sampled FOV/range opportunity and fixed-heading longitudinal counterfactual overlap with the other actor's archived trajectory. Keep results in separate profile-identified artifacts; left-censored first-frame observations, unknown occlusion and discrete-frame limits must be explicit. Keep the primary `insufficient_data` verdict independent. An assumed result is not actual detection, legal responsibility or certification.
 
-The selected trial, run, source hashes and profile hash must be verified before results are exposed in Replayer, Q&A, agent or optional medoid input. Preserve `action_annotations.yaml`, existing `medoid_trial.yaml` readers and old saves. Record integration status and evidence in [Phase A](PhaseA.md), [Phase B](PhaseB.md) and [progress](1110progress.md). The approved work includes Dashboard, Q&A, medoid integration, and tests; the current local calculator is not completion of that scope.
+The selected trial, run, source hashes and profile hash must be verified before results are exposed in Replayer, Q&A, agent or optional medoid input. Preserve `action_annotations.yaml`, existing `medoid_trial.yaml` readers and old saves. Record integration status and evidence in [Phase A](PhaseA.md), [Phase B](PhaseB.md) and [progress](current_progress.md). The approved work includes Dashboard, Q&A, medoid integration, and tests; the current local calculator is not completion of that scope.
 
 Reference boundaries: [esmini ideal sensor](https://esmini.github.io/monolith.html) provides an FOV/range method but not a validated perception system; [PEM](https://arxiv.org/abs/2302.11919) is a later calibration direction. [VSCC's published standards page](https://www.vscc.org.tw/Home/Content/3505) identifies the relevant Taiwan vehicle safety standards; the attachment and its applicability remain to be reviewed. [NHTSA SGO](https://www.nhtsa.gov/laws-regulations/standing-general-order-crash-reporting) and [SCI](https://www.nhtsa.gov/research-data/special-crash-investigations-sci) provide background and example cases, not run-bound evidence. SGO reports may be incomplete, unverified or duplicated and cannot establish a rate without exposure data.
+
+## Follow-up — cited liability share
+
+The existing Replayer now offers **Liability split**, **Why this result?**, and **Sources** beside the video. Use the existing **Payload saves** for acceptance. The selected-trial route publishes `clusterN/output/medoid_analysis.yaml` or a separate `selected_trials/trial_ID/output/trial_ID_analysis.yaml`. The verified legacy timeline provides optional replay markers. Existing `medoid_trial.yaml`, annotation files and save formats stay readable. [Test checklist](PhaseB.md#cited-liability-share)
+
+The engineering check covers motion, verified contact and conditional braking under declared assumptions. Phase A evidence remains available through the Replayer vehicle evidence cards. The Share prompt receives a bounded summary of the selected-trial analysis and the matched archived medoid timeline as context. A separate **Find insurance-table share** request requires an independently reviewed Taiwan rule date, roles and predicate evidence bound to the selected analysis hash. The model selects the eligible branch and linked reasons. The server validates the response and supplies the May 2014 NLIA table percentages. An incomplete case shows **No share assigned** and may display candidate sources. VSCC braking references are engineering inputs. The resulting percentages are dated simulation references for the matched table row. [Decision logic and current progress](LiabilityAttribution_Plan.md#progress-record)
+
+Chat uses read-only evidence. Approved Phase D tools retain their existing annotation IDs and capabilities. Share review runs in Replayer. Phase F acceptance adds exact citation and timestamp checks, abstention on incomplete archives, and a positive controlled fixture with usage recording.
 
 ## 1. Purpose, authority, and current baseline
 
@@ -14,7 +27,7 @@ This is the single delivery plan for the 27 requirements in [the meeting record]
 
 **Current position (2026-11-10)** · [Phase A](PhaseA.md) is accepted for local archived evidence. [Phase B](PhaseB.md) was accepted by the user. [Phase C](PhaseC.md) passed its state and scope checks. [Phase D](PhaseD.md) passed its verification and the user accepted the lab execution policy. For [Phase E](PhaseE.md), the user approved the first archetype and fields; the Analyzer comparison producer and indexed local output now exist. The read endpoint and Dashboard comparison passed Chromium verification on Batch 8 and Batch 9. Follow §16 for phase gates.
 
-See the [2026-11-10 handoff](1110progress.md) for commit IDs, verified Dashboard steps, storage paths, remaining checks, and the order for resuming Phase E.
+See [current progress](current_progress.md) for commit IDs, verified Dashboard steps, storage paths, and remaining checks.
 
 **Analyst workflow** · Explore trials in Heatmap, Parameter Space, and Projection Space (existing) → inspect actor actions and capability limits in Replayer (A/B) → ask evidence-grounded questions (C) → approve bounded actions (D) → compare scenario families in native and explicitly aligned spaces (E) → evaluate the full workflow and add voice (F). Archived motion supports deterministic replay today. Stronger perception and avoidability findings require run-bound evidence, as described in §5.
 

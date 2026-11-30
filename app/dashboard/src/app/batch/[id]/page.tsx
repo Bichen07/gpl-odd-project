@@ -16,9 +16,7 @@ export default async function Page({
       <Explore
         batchId={id}
         ego={sp.ego ? String(sp.ego) : undefined}
-        k={sp.k ? String(sp.k) : undefined}
-        s={sp.s ? String(sp.s) : undefined}
-        section={sp.section ? String(sp.section) : undefined}
+        section={sp.section && sp.section !== "medoid" ? String(sp.section) : undefined}
       />
     </Stack>
   );

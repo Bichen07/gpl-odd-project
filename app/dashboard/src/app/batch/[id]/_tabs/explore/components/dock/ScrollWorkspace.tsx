@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Chip, IconButton, Menu, MenuItem, Paper, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, IconButton, Menu, MenuItem, Paper, Stack, Typography } from "@mui/material";
 import { DragIndicator, Fullscreen, FullscreenExit } from "@mui/icons-material";
 import { useAppSelector } from "../../redux/hooks";
 import Controls from "./panels/Controls";
@@ -11,14 +11,18 @@ import Replayer from "./panels/Replayer";
 import Heatmap from "./panels/Heatmap";
 import MissionControl from "./panels/MissionControl";
 import ClusteringSelection from "./panels/ClusteringSelection";
+import Legends from "./panels/Legends";
 import Saves from "./panels/Saves";
 import AnalyzeClient from "../../../../analyze/AnalyzeClient";
+import ScenarioComparison from "../../../../analyze/panels/ScenarioComparison";
 import type { SavedTrajectoryAnalysis } from "@/app/_shared/graphql/queries/batches";
+import ScatterplotControlsHelp from "@/app/_shared/components/ScatterplotControlsHelp";
 
 type PanelId =
   | "saves"
   | "clustering"
   | "filtering"
+  | "legends"
   | "parameterSpace"
   | "projection"
   | "replayer"
@@ -34,6 +38,7 @@ const PANELS: { id: PanelId; label: string; defaultOn: boolean }[] = [
   { id: "saves", label: "Saves", defaultOn: true },
   { id: "filtering", label: "Filtering", defaultOn: true },
   { id: "clustering", label: "Clustering", defaultOn: true },
+  { id: "legends", label: "Legends", defaultOn: true },
   { id: "heatmap", label: "Heatmap", defaultOn: true },
   { id: "parameterSpace", label: "Parameter space", defaultOn: true },
   { id: "projection", label: "Trajectory projection", defaultOn: true },
@@ -50,7 +55,7 @@ const REGIONS: { id: Region; label: string }[] = [
 ];
 
 const DEFAULT_ORDER: Record<Region, PanelId[]> = {
-  row1: ["saves", "filtering", "clustering", "heatmap"],
+  row1: ["saves", "filtering", "clustering", "legends", "heatmap"],
   plots: ["parameterSpace", "projection"],
   replay: ["replayer"],
   analysis: ["analysis", "mission"],
@@ -60,18 +65,13 @@ const STORAGE_KEY = "gpl-odd-scroll-layout-v3";
 
 // Second row: parameter space + trajectory projection, and the replayer beside them.
 const PLOT_ROW_HEIGHT = 720;
-const PARAMETER_SPACE_HEIGHT = 360;
+const PARAMETER_SPACE_HEIGHT = 400;
 const PLOT_GAP = 12;
 const ROW1_HEIGHT = 520;
 const MIN_PANEL = 140;
 const DEFAULT_PLOT_FRACTION = 1 / 4;
 // Heatmap takes this many shares of the top row. The other top panels take 1 each.
 const HEATMAP_GROW = 2;
-
-function folderFromQuery(k: string, s: string): string | null {
-  if (!k || !s) return null;
-  return `${k}_cluster_s=${s}`;
-}
 
 function defaultVisible(): Record<PanelId, boolean> {
   const visible = {} as Record<PanelId, boolean>;
@@ -115,21 +115,17 @@ export default function ScrollWorkspace({
   batchId,
   saves,
   ego,
-  k,
-  s,
   section,
 }: {
   batchId: string;
   saves: SavedTrajectoryAnalysis;
   ego: string;
-  k: string;
-  s: string;
   section?: string;
 }) {
   const savedFolder = useAppSelector(
     (state) => state.batch.clusterAnalysisByEgo?.[ego]?.folder ?? null,
   );
-  const folder = folderFromQuery(k, s) ?? savedFolder;
+  const folder = savedFolder;
   const parsed = useMemo(() => {
     const match = folder?.match(/^(\d+)_cluster_s=(.+)$/);
     if (!match) return null;
@@ -225,7 +221,7 @@ export default function ScrollWorkspace({
   }, [layoutReady, visible, order, boxes, paramHeight, rowHeight, row1Height, plotFraction, row1Widths, tuned]);
 
   useEffect(() => {
-    if (!section) return;
+    if (section !== "cross-scenario") return;
     document.getElementById("section-analysis")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [section, folder]);
 
@@ -401,6 +397,7 @@ export default function ScrollWorkspace({
         {id === "saves" && <Saves batchId={batchId} saves={saves} />}
         {id === "clustering" && <ClusteringSelection />}
         {id === "filtering" && <Controls />}
+        {id === "legends" && <Legends />}
         {id === "parameterSpace" && <ParameterSpace />}
         {id === "projection" && <ProjectionSpace />}
         {id === "replayer" && <Replayer />}
@@ -417,10 +414,13 @@ export default function ScrollWorkspace({
                 presentation="tabs"
                 section={section}
               />
+            ) : section === "cross-scenario" ? (
+              <ScenarioComparison />
             ) : (
-              <Typography color="text.secondary">
-                Select a clustering to show the medoid, pairs, and report.
-              </Typography>
+              <Stack alignItems="flex-start">
+                <Typography color="text.secondary">Select a clustering to show the medoid, pairs, and report.</Typography>
+                <Button href={`/batch/${batchId}?section=cross-scenario`}>Open Cross-scenario comparison</Button>
+              </Stack>
             )}
           </Box>
         )}
@@ -720,6 +720,20 @@ function PanelCard({
         <Typography variant="subtitle2" sx={{ flex: 1 }}>
           {label}
         </Typography>
+        {(id === "parameterSpace" || id === "projection") && (
+          <Box
+            draggable={false}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDragStart={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          >
+            <ScatterplotControlsHelp
+              title={id === "parameterSpace" ? "Parameter Space controls" : "Trajectory Projection controls"}
+            />
+          </Box>
+        )}
         {id === "replayer" && (
           <IconButton
             size="small"

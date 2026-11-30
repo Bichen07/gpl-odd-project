@@ -173,7 +173,7 @@ export async function POST(req: NextRequest) {
           path.join(resultsDir, `cluster${cid}`),
           "medoid_trial.yaml",
         );
-        if (!medoid) missing.push(`cluster${cid}/output/medoid_trial.yaml`);
+        if (!medoid) missing.push(`cluster${cid}/trialID_medoid/output/trialID_medoid_analysis.yaml`);
       }
       if (!fs.existsSync(path.join(pack, "process", "context.md"))) {
         missing.push("process/context.md");
@@ -214,7 +214,7 @@ export async function POST(req: NextRequest) {
         "medoid_trial.yaml",
       );
       if (!medoid) {
-        blocked.push(`cluster${cid}: missing output/medoid_trial.yaml`);
+        blocked.push(`cluster${cid}: missing the medoid analysis YAML`);
         continue;
       }
       if (!fs.existsSync(icRoot)) continue;

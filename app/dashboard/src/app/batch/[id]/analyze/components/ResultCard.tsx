@@ -22,7 +22,7 @@ import { agentInteractionRows, normalizeEgoSummary } from "../utils";
 import { displayAgentName } from "@/app/api/_lib/agentNames";
 
 /**
- * Medoid analysis result card. Shows medoid_trial.yaml fields only —
+ * Medoid analysis result card. Shows medoid analysis fields only —
  * not cluster_summary label/caption/risk (those belong on Cluster analysis).
  */
 export default function ResultCard({
@@ -303,7 +303,7 @@ export default function ResultCard({
 
       <Accordion disableGutters elevation={0} square>
         <AccordionSummary expandIcon={<ExpandMore />}>
-          <Typography fontSize={13}>Raw medoid_trial.yaml</Typography>
+          <Typography fontSize={13}>Raw medoid analysis YAML</Typography>
         </AccordionSummary>
         <AccordionDetails>
           <Box

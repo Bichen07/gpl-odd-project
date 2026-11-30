@@ -23,6 +23,21 @@ export function verifiedCaseStudyMotion(
     ? CASE_STUDY_3.motionUrl : null;
 }
 
+export function archivedCaseStudyHeatmapUrl(url: string, payloadBase: string): string {
+  try {
+    const source = new URL(url);
+    const payload = new URL(payloadBase);
+    if (source.origin === "https://gpl-odd-payloadcms.chiu41.com" &&
+        /^\/api\/documents\/file\/ITRI_[\w-]+_time_fullheatmap[\w-]*\.png$/.test(source.pathname) &&
+        !source.search && !source.hash && ["http:", "https:"].includes(payload.protocol)) {
+      return new URL(source.pathname, payload.origin).href;
+    }
+  } catch {
+    return url;
+  }
+  return url;
+}
+
 export async function readSavedAnalysisArchive(bytes: ArrayBuffer, filename: string) {
   const signature = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
   if (!filename.toLowerCase().endsWith(".zip") && (signature[0] !== 0x50 || signature[1] !== 0x4b)) {

@@ -4,9 +4,9 @@
 Auto-ensures shared map assets under ``results/map/`` (via ``map_assets``), then
 for each cluster medoid generates nested pack layout::
 
-  clusterN/raw/{trajectory.csv,cluster.json}
-  clusterN/processed/{action.yaml,description.txt,context_medoid.md,context_cluster.md,snapshots/,map_overview.jpg}
-  clusterN/output/   # LLM YAMLs (medoid_trial / cluster_summary) — preserved on rebuild
+  clusterN/trial<ID>_medoid/raw/{trajectory.csv,cluster.json}
+  clusterN/trial<ID>_medoid/processed/{action.yaml,description.txt,context_medoid.md,context_cluster.md,snapshots/,map_overview.jpg}
+  clusterN/trial<ID>_medoid/output/   # LLM YAMLs (medoid_trial / cluster_summary) — preserved on rebuild
   parameter_space_pairs/cA-cB/output/  # LLM contrast.yaml — preserved on rematerialize
 
 Examples::
@@ -33,7 +33,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import numpy as np
 import pandas as pd
 
@@ -44,6 +44,7 @@ import requests
 from repo_paths import ANALYZER_SRC, REPO_ROOT, RESULTS_DIR
 from cluster_paths import (
     atomic_text_output,
+    trial_pack_dir,
     ensure_layout,
     highlight_subdir,
     migrate_flat_to_nested,
@@ -1648,6 +1649,7 @@ def write_context_md(
     traj_df: Any = None,
     map_tracks_csv: Optional[str] = None,
     write_cluster: bool = True,
+    selected_trial_id: Optional[str] = None,
 ) -> None:
     """Write ``context_medoid.md`` + ``context_cluster.md``.
 
@@ -1657,7 +1659,7 @@ def write_context_md(
     from conflict_frame_selector import format_conflict_timeline_sentences
 
     cd = cluster_doc or {}
-    m = cd.get("medoid", {}) or {}
+    m = cd.get("trial" if selected_trial_id is not None else "medoid", {}) or {}
     s = cd.get("scene", {}) or {}
     label = (cd.get("cluster") or {}).get(
         "label", cluster_dir.name.replace("cluster", "")
@@ -1665,14 +1667,15 @@ def write_context_md(
     clab = f"c{label}"
 
     # LLM-facing: cluster tag only — trial / payload / esmini IDs stay in cluster.json.
-    medoid_lines: List[str] = [
+    medoid_lines: List[str] = [f"# Trial {selected_trial_id}", ""] if selected_trial_id is not None else [
         f"# Medoid — [{clab}]",
         "",
         f"- **Cluster**: [{clab}]",
     ]
     if "collided" in m:
         medoid_lines.append(
-            f"- **Medoid outcome**: {'collision' if m.get('collided') else 'safe'}"
+            f"- **{'Trial' if selected_trial_id is not None else 'Medoid'} outcome**: "
+            f"{'collision' if m.get('collided') else 'safe'}"
         )
     if not m.get("is_exact_medoid", True):
         medoid_lines.append(
@@ -1714,9 +1717,11 @@ def write_context_md(
         medoid_lines.append("")
 
     medoid_text = "\n".join(medoid_lines)
-    write_path(cluster_dir, "context_medoid.md").write_text(
-        medoid_text, encoding="utf-8"
+    destination = (
+        write_path(cluster_dir, "context_medoid.md") if selected_trial_id is None
+        else processed_dir(cluster_dir) / f"context_trial{selected_trial_id}.md"
     )
+    destination.write_text(medoid_text, encoding="utf-8")
     if write_cluster:
         write_path(cluster_dir, "context_cluster.md").write_text(
             write_cluster_context_md(cluster_dir, cluster_doc), encoding="utf-8"
@@ -1850,404 +1855,67 @@ def process_medoid(
     conflict_window_before_s: float = 15.0,
     conflict_window_after_s: float = 8.0,
 ) -> bool:
-    """Process a single medoid trial: generate all required files.
-    
-    Returns True on success, False on failure.
-    """
-    from map_plotter import DEFAULT_BEV_TYPOGRAPHY
-
-    if typography is None:
-        typography = DEFAULT_BEV_TYPOGRAPHY
-
-    label = medoid["cluster_label"]
-    batch_id = medoid["batch_id"]
-    trial_index = medoid["trial_index"]
-    
-    print(f"\n🔹 Processing cluster {label} (batch {batch_id}, trial {trial_index})")
-    
-    cluster_dir = run_source_dir(run_dir, for_write=True) / f"cluster{label}"
-    cluster_dir.mkdir(parents=True, exist_ok=True)
-    # Preserve any flat LLM YAMLs into output/ before rewriting raw/processed.
-    moved = migrate_flat_to_nested(cluster_dir)
-    if moved:
-        print(f"  ✓ Migrated flat artifacts: {', '.join(moved)}")
-    ht_moved = migrate_highlight_trials(cluster_dir)
-    if ht_moved:
-        print(f"  ✓ Migrated highlight trials: {', '.join(ht_moved)}")
-    ensure_layout(cluster_dir)
-    
-    # 1. Check if CSV exists
-    if not csv_exists(batch_id, trial_index):
-        print(f"  ❌ CSV not found for batch {batch_id} trial {trial_index}")
-        return False
-    
-    # 2. Load ground truth from CSV
-    df = get_csv_road_data(batch_id, trial_index)
-    if df is None or df.empty:
-        print(f"  ❌ Failed to load CSV data")
-        return False
-    
-    print(f"  ✓ Loaded {len(df)} frames from CSV")
-    
-    # 3. Convert DataFrame to Payload-style observations
-    try:
-        observations = _df_to_observations(df)
-        print(f"  ✓ Converted {len(observations)} timesteps to observation format")
-    except Exception as e:
-        print(f"  ❌ Failed to convert DataFrame: {e}")
-        del df
-        return False
-    
-    # 4. Build trajectory.csv in xosc_gen format
-    trajectory_path = write_path(cluster_dir, "trajectory.csv")
-    try:
-        registry = build_trajectory_csv(observations, parser, trajectory_path)
-        print(f"  ✓ Generated trajectory.csv")
-    except Exception as e:
-        print(f"  ❌ Failed to build trajectory.csv: {e}")
-        del df
-        return False
-    
-    # 5. Build meta.yaml (intermediate input for the labeller; removed from output later)
-    location_for_meta = Path(xodr_path).stem
-    meta_path = write_path(cluster_dir, "meta.yaml")
-    try:
-        build_meta_yaml(
-            registry,
-            observations,
-            meta_path,
-            dataset="gpl-odd-simulated",
-            location=location_for_meta,
-        )
-        print(f"  ✓ Generated meta.yaml (intermediate)")
-    except Exception as e:
-        print(f"  ❌ Failed to build meta.yaml: {e}")
-        del df
-        return False
-    
-    # 6. Action labelling (xosc_gen Step 1) then description prose (Step 2).
-    #    BEV (Step 2.5) must follow — timestamps come only from action.yaml.
+    """Build the medoid's single-trial pack and publish cluster metadata."""
     from pipeline_imports import ensure_llm_pipeline
 
     ensure_llm_pipeline()
     from llm_pipeline.cluster_stats import trial_collision_flag
 
-    action_data_for_ctx: Optional[Dict[str, Any]] = None
-    traj_for_desc = None
-    trial_id = str(medoid.get("trial_id") or "")
-    medoid_collided = trial_collision_flag(collision_flags or {}, trial_id) or bool(
-        medoid.get("collided")
-    )
-    trial_info = (trials_meta or {}).get(trial_id) if trials_meta else None
-    trial_events = trial_info.get("events") if isinstance(trial_info, dict) else None
-    action_yaml_path = write_path(cluster_dir, "action.yaml")
-    action_annotations_yaml_path = write_path(cluster_dir, "action_annotations.yaml")
-    visibility_yaml_path = write_path(cluster_dir, "visibility.yaml")
-    capability_yaml_path = write_path(cluster_dir, "capability.yaml")
-    desc_path = write_path(cluster_dir, "description.txt")
-    try:
-        from labeller import label_trajectory, save_action_yaml
-        from description import build_description, save_description_txt
-        from dataset_config import map_tracks_path_for_dataset
-
-        map_yaml = RESULTS_DIR / "map" / f"{Path(xodr_path).stem}.yaml"
-        action_data = label_trajectory(
-            trajectory_path,
-            meta_path,
-            map_yaml if map_yaml.is_file() else None,
-            esmini_df=df,
-            trial_events=trial_events,
-            collided=medoid_collided,
-            contact_clearance_m=contact_clearance_m,
-            conflict_relevance_m=conflict_relevance_m,
-        )
-        action_data_for_ctx = action_data
-        save_action_yaml(action_data, action_yaml_path)
-        from action_annotations import build_action_annotations, save_action_annotations
-        save_action_annotations(
-            build_action_annotations(action_data, trial_id=trial_id),
-            action_annotations_yaml_path,
-        )
-        from visibility_analysis import (
-            build_visibility_evidence,
-            evaluate_profile_response_window,
-            save_visibility_evidence,
-        )
-        ego_actor = next(
-            (str(agent.get("track_id")) for agent in action_data.get("agents", []) if str(agent.get("role")).lower() == "ego"),
-            "Ego",
-        )
-        collision_interaction = next(
-            (item for item in action_data.get("interactions", []) if item.get("type") == "COLLISION"),
-            {},
-        )
-        target_actor = collision_interaction.get("with_track_id")
-        if target_actor is not None:
-            target_actor = str(target_actor)
-        profile = (trial_info or {}).get("perceptionProfile") if isinstance(trial_info, dict) else None
-        geometry = (trial_info or {}).get("visibilityGeometry") if isinstance(trial_info, dict) else None
-        visibility_evidence = build_visibility_evidence(
-            trial_id=trial_id,
-            trajectory_path=trajectory_path,
-            ego_actor=ego_actor,
-            target_actor=target_actor,
-            profile=profile,
-            geometry=geometry,
-        )
-        save_visibility_evidence(visibility_evidence, visibility_yaml_path)
-        from capability_analysis import build_capability_card, save_capability_card
-        collision_for_profile = {"status": "unavailable"}
-        derived_collision = collision_interaction.get("key_time")
-        if derived_collision is not None:
-            collision_for_profile = {"value": derived_collision, "status": "derived", "unit": "s"}
-        profile_sensitivity = (
-            [evaluate_profile_response_window(visibility=visibility_evidence, collision_time=collision_for_profile, profile=profile)]
-            if isinstance(profile, dict)
-            else []
-        )
-        capability_card = build_capability_card(
-            trial_id=trial_id,
-            trajectory_path=trajectory_path,
-            trial_events=trial_events,
-            action_data=action_data,
-            capability_snapshot=(trial_info or {}).get("capabilitySnapshot") if isinstance(trial_info, dict) else None,
-            visibility_evidence=visibility_evidence,
-            profile_sensitivity=profile_sensitivity,
-            analysis_context={
-                "batch_id": {
-                    "value": int(batch_id),
-                    "status": "derived",
-                    "source": "Analyzer medoid metadata",
-                    "rationale": "Selected medoid input identifies this batch; it is not a vehicle capability measurement.",
-                },
-                "scenario_archetype": {
-                    "status": "unavailable",
-                    "rationale": "No persisted scenario-archetype manifest is available in Phase A.",
-                },
-            },
-        )
-        save_capability_card(capability_card, capability_yaml_path)
-        is_variant = run_dir.resolve().is_relative_to((RESULTS_DIR / "variants").resolve())
-        if isinstance(trial_info, dict) and not is_variant:
-            # A Payload-backed medoid is the only canonical Trial card.  Manual
-            # CSV rebuilds retain their local artifact but never overwrite a
-            # Trial's singular canonical-card reference.
-            from capability_persistence import persist_capability_card
-            from env import PAYLOAD_API, PAYLOAD_API_KEY
-
-            artifact_metadata = persist_capability_card(
-                trial_id,
-                capability_yaml_path,
-                payload_api=PAYLOAD_API,
-                payload_api_key=PAYLOAD_API_KEY,
-            )
-            print(
-                "  ✓ Persisted capability-card reference to Payload: {} ({})".format(
-                    artifact_metadata["capabilityCardPath"],
-                    artifact_metadata["capabilityCardSha256"],
-                )
-            )
-        elif is_variant:
-            print("  ℹ️  Local-only capability card: isolated output variant.")
-        else:
-            print(
-                "  ℹ️  Local-only capability card: no Payload-backed trial metadata; "
-                "not a canonical Phase A artifact."
-            )
-        # Enrich tables from labelled trajectory.csv (not raw esmini columns).
-        traj_for_desc = pd.read_csv(trajectory_path)
-        map_tracks_csv = map_tracks_path_for_dataset(dataset_name)
-        save_description_txt(
-            build_description(
-                action_data,
-                traj_df=traj_for_desc,
-                map_tracks_csv=str(map_tracks_csv) if map_tracks_csv.is_file() else None,
-                capability_card=capability_card,
-            ),
-            desc_path,
-        )
-        if not map_yaml.is_file():
-            print("  ⚠️  action/description built WITHOUT junction info — run "
-                  "map assets first (--map-only)")
-        print(f"  ✓ Generated action.yaml + action_annotations.yaml + visibility.yaml + capability.yaml + description.txt (prose)")
-    except Exception as e:
-        print(f"  ⚠️  Action/description generation failed: {e}")
+    label = medoid["cluster_label"]
+    batch_id = medoid["batch_id"]
+    trial_index = medoid["trial_index"]
+    trial_id = str(medoid["trial_id"])
+    cluster_root = run_source_dir(run_dir, for_write=True) / f"cluster{label}"
+    cluster_dir = trial_pack_dir(cluster_root, trial_id, medoid=True)
+    migrate_highlight_trials(cluster_root)
+    medoid_collided = trial_collision_flag(collision_flags or {}, trial_id) or bool(medoid.get("collided"))
+    trial_info = (trials_meta or {}).get(trial_id)
+    cc = cluster_collision_stats or {}
+    medoid_block = {
+        "trial_id": medoid.get("trial_id"),
+        "batch_id": batch_id,
+        "trial_index": trial_index,
+        "medoid_rank": medoid.get("medoid_rank", 0),
+        "is_exact_medoid": medoid.get("is_exact_medoid", True),
+        "collided": medoid_collided,
+    }
+    cluster_blk: Dict[str, Any] = {
+        "label": label,
+        "size": medoid["size"],
+        "n_trials": cc.get("n_trials", medoid["size"]),
+        "n_clusters": n_clusters,
+        "silhouette": round(float(silhouette), 4) if silhouette is not None else None,
+        "collision_count": cc.get("collision_count"),
+        "collision_rate": cc.get("collision_rate"),
+        "mean_ttc": cc.get("mean_ttc"),
+        "min_ttc": cc.get("min_ttc"),
+        "mean_spret": cc.get("mean_spret"),
+        "parameter_ranges": cc.get("parameter_ranges") or {},
+    }
+    if intra_variance is not None:
+        cluster_blk["intra_variance"] = intra_variance
+    if not process_trial_to_dir(
+        batch_id, trial_index, trial_id, cluster_dir, xodr_path, parser,
+        dataset_name=dataset_name, snapshot_output_px=snapshot_output_px,
+        snapshot_border_frac=snapshot_border_frac, typography=typography, max_snapshots=max_snapshots,
+        collided=medoid_collided, trial_info=trial_info,
+        ego_zoom_radius=ego_zoom_radius, contact_clearance_m=contact_clearance_m,
+        conflict_relevance_m=conflict_relevance_m, conflict_window_s=conflict_window_s,
+        conflict_window_before_s=conflict_window_before_s, conflict_window_after_s=conflict_window_after_s,
+        write_trial_context=True, medoid_metadata={"cluster": cluster_blk, "medoid": medoid_block},
+    ):
         return False
+    # Only a Payload-backed medoid publishes the canonical capability reference.
+    if isinstance(trial_info, dict) and not run_dir.resolve().is_relative_to((RESULTS_DIR / "variants").resolve()):
+        from capability_persistence import persist_capability_card
+        from env import PAYLOAD_API, PAYLOAD_API_KEY
 
-    # 7. BEV snapshots from action.yaml timestamps only (xosc_gen Step 2.5)
-    snaps_out = nested_snapshots_dir(cluster_dir)
-    proc_dir = processed_dir(cluster_dir)
-    selection_bundle: list = []
-    map_tracks = None
-    map_tracks_for_ctx: Optional[str] = None
-    try:
-        from tier2_renderer import (
-            Tier2BevRenderer,
-            resolve_tier2_paths,
-        )
-
-        _xodr, map_tracks, location = resolve_tier2_paths(dataset_name)
-        if map_tracks.is_file():
-            map_tracks_for_ctx = str(map_tracks)
-        if map_tracks.is_file():
-            if not action_yaml_path.is_file():
-                raise FileNotFoundError("action.yaml missing — cannot render BEV")
-            tier2 = Tier2BevRenderer(
-                str(map_tracks),
-                str(xodr_path if xodr_path.is_file() else _xodr),
-                location=location,
-                dataset_name=dataset_name,
-                snapshot_output_px=snapshot_output_px,
-                snapshot_border_frac=snapshot_border_frac,
-                typography=typography,
-                ego_zoom_radius=ego_zoom_radius,
-            )
-            snaps_out.mkdir(parents=True, exist_ok=True)
-            snaps = tier2.render_trial_from_esmini_csv(
-                batch_id,
-                trial_index,
-                str(snaps_out),
-                n_snapshots=max_snapshots,
-                file_prefix=f"trial_{trial_index}",
-                overview_dir=str(proc_dir),
-                action_yaml_path=str(action_yaml_path),
-                conflict_window_s=conflict_window_s,
-                conflict_window_before_s=conflict_window_before_s,
-                conflict_window_after_s=conflict_window_after_s,
-                selection_out=selection_bundle,
-            )
-            print(f"  ✓ Generated {len(snaps)} action-derived BEV snapshots")
-            print(f"  ✓ map_overview.jpg")
-        else:
-            print("  ⚠️  BEV skipped — run dataset_builder.py --batch-id <n> --map-only")
-    except Exception as e:
-        print(f"  ⚠️  BEV generation failed: {e}")
-    
-    # 7b. Human description: optional short BEV filename list (no metrics table).
-    if action_data_for_ctx is not None:
         try:
-            from description import build_description, save_description_txt
-            from conflict_frame_selector import format_bev_frame_index
-
-            evidence = None
-            if len(selection_bundle) >= 2:
-                evidence = format_bev_frame_index(
-                    selection_bundle[0], selection_bundle[1]
-                )
-            save_description_txt(
-                build_description(
-                    action_data_for_ctx,
-                    snapshot_evidence=evidence,
-                    traj_df=traj_for_desc,
-                    map_tracks_csv=(
-                        str(map_tracks)
-                        if (map_tracks is not None and map_tracks.is_file())
-                        else None
-                    ),
-                ),
-                desc_path,
-            )
-            print(
-                f"  ✓ Updated description.txt"
-                + (" (with BEV frame index)" if evidence else "")
-            )
-        except Exception as e:
-            print(f"  ⚠️  description.txt failed: {e}")
-    
-    # 8. Consolidated cluster.json (merges old meta.yaml + medoid.json + stats.json).
-    #    observations.json is no longer written — trajectory.csv is the single raw timeline.
-    try:
-        from collision_vehicle import collision_interaction_to_medoid_doc
-        
-        duration = (observations[-1]["time"] - observations[0]["time"]) if observations else 0
-        agent_names = [ag.name for ag in registry if ag.name != "Ego"]
-        cc = cluster_collision_stats or {}
-        collision_iv = None
-        if action_data_for_ctx:
-            for iv in action_data_for_ctx.get("interactions") or []:
-                if iv.get("type") == "COLLISION":
-                    collision_iv = iv
-                    break
-        collision_doc = collision_interaction_to_medoid_doc(collision_iv)
-        medoid_block = {
-            "trial_id": medoid.get("trial_id"),
-            "batch_id": batch_id,
-            "trial_index": trial_index,
-            "medoid_rank": medoid.get("medoid_rank", 0),
-            "is_exact_medoid": medoid.get("is_exact_medoid", True),
-            "collided": medoid_collided,
-        }
-        if collision_doc:
-            medoid_block["collision"] = collision_doc
-        cluster_blk: Dict[str, Any] = {
-            "label": label,
-            "size": medoid["size"],
-            "n_trials": cc.get("n_trials", medoid["size"]),
-            "n_clusters": n_clusters,
-            "silhouette": round(float(silhouette), 4) if silhouette is not None else None,
-            "collision_count": cc.get("collision_count"),
-            "collision_rate": cc.get("collision_rate"),
-            "mean_ttc": cc.get("mean_ttc"),
-            "min_ttc": cc.get("min_ttc"),
-            "mean_spret": cc.get("mean_spret"),
-            "parameter_ranges": cc.get("parameter_ranges") or {},
-        }
-        if intra_variance is not None:
-            cluster_blk["intra_variance"] = intra_variance
-        cluster_doc = {
-            "cluster": cluster_blk,
-            "medoid": medoid_block,
-            "scene": {
-                "dataset": "gpl-odd-simulated",
-                "location": location_for_meta,
-                "duration_seconds": round(float(duration), 3),
-            "frame_count": len(observations),
-                "agents": [
-                    {
-                        "track_id": a.track_id,
-                        "name": a.name,
-                        "class": a.obj_class,
-                        "width": a.width,
-                        "length": a.length,
-                    }
-                    for a in registry
-                ],
-            },
-        }
-        with write_path(cluster_dir, "cluster.json").open("w") as f:
-            json.dump(cluster_doc, f, indent=2)
-        print(f"  ✓ Saved cluster.json")
-    except Exception as e:
-        cluster_doc = None
-        print(f"  ⚠️  Failed to write cluster.json: {e}")
-
-    # 9. LLM context card: sentence timeline + agent digest (no raw az table).
-    try:
-        sel = selection_bundle[0] if selection_bundle else None
-        fnames = selection_bundle[1] if len(selection_bundle) >= 2 else None
-        write_context_md(
-            cluster_dir,
-            cluster_doc,
-            action_data_for_ctx,
-            selection=sel,
-            snap_filenames=fnames,
-            traj_df=traj_for_desc,
-            map_tracks_csv=map_tracks_for_ctx,
-        )
-        print(f"  ✓ Saved context_medoid.md + context_cluster.md")
-    except Exception as e:
-        print(f"  ⚠️  Failed to write context.md: {e}")
-
-    # meta.yaml is an intermediate input to the labeller only — drop it from output.
-    try:
-        meta_path.unlink(missing_ok=True)
-    except Exception:
-        pass
-    
-    # Clean up dataframe
-    del df
-    
-    print(f"  ✅ Cluster {label} processing complete")
+            persist_capability_card(trial_id, write_path(cluster_dir, "capability.yaml"),
+                                    payload_api=PAYLOAD_API, payload_api_key=PAYLOAD_API_KEY)
+        except Exception as exc:
+            print(f"  ⚠️  Capability-card publication failed: {exc}")
+            return False
     return True
 
 
@@ -2272,11 +1940,13 @@ def process_trial_to_dir(
     conflict_window_before_s: float = 15.0,
     conflict_window_after_s: float = 8.0,
     thin_parameter_space_side: bool = False,
+    write_trial_context: bool = False,
+    trial_cluster: Optional[Dict[str, Any]] = None,
+    progress: Optional[Callable[[str], None]] = None,
+    trial_info: Optional[Dict[str, Any]] = None,
+    medoid_metadata: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Generate nested pack artifacts for one aux trial under *out_dir*.
-
-    Mirrors the core of ``process_medoid`` but writes only per-trial artifacts
-    (no cluster.json / context.md). Used for outlier and boundary trials.
+    """Build action, BEV and context for one recording, including medoids.
 
     When ``thin_parameter_space_side=True`` (Parameter-space pair packs): write only ``raw/trajectory.csv``
     + ``processed/action.yaml`` needed to rebuild synced BEVs. Skip description,
@@ -2325,12 +1995,10 @@ def process_trial_to_dir(
         print(f"    ❌ trajectory/meta build failed: {e}")
         return False
 
-    from pipeline_imports import ensure_llm_pipeline
-    ensure_llm_pipeline()
-    from llm_pipeline.cluster_stats import trial_collision_flag
+    trial_info = trial_info if isinstance(trial_info, dict) else {}
+    if trial_events is None:
+        trial_events = trial_info.get("events")
 
-    action_data = None
-    traj_for_desc = None
     action_yaml_path = write_path(out_dir, "action.yaml")
     action_annotations_yaml_path = write_path(out_dir, "action_annotations.yaml")
     visibility_yaml_path = write_path(out_dir, "visibility.yaml")
@@ -2339,11 +2007,8 @@ def process_trial_to_dir(
     try:
         from labeller import label_trajectory, save_action_yaml
         from description import build_description, save_description_txt
-        from dataset_config import map_tracks_path_for_dataset
 
-        map_yaml = (
-            Path(xodr_path).parent.parent / "map" / f"{location_for_meta}.yaml"
-        )
+        map_yaml = RESULTS_DIR / "map" / f"{location_for_meta}.yaml"
         action_data = label_trajectory(
             trajectory_path, meta_path,
             map_yaml if map_yaml.is_file() else None,
@@ -2359,7 +2024,7 @@ def process_trial_to_dir(
             build_action_annotations(action_data, trial_id=str(trial_id)),
             action_annotations_yaml_path,
         )
-        from visibility_analysis import build_visibility_evidence, save_visibility_evidence
+        from visibility_analysis import build_visibility_evidence, evaluate_profile_response_window, save_visibility_evidence
         ego_actor = next(
             (str(agent.get("track_id")) for agent in action_data.get("agents", []) if str(agent.get("role")).lower() == "ego"),
             "Ego",
@@ -2369,36 +2034,46 @@ def process_trial_to_dir(
             {},
         )
         target_actor = collision_interaction.get("with_track_id")
+        profile = trial_info.get("perceptionProfile")
         visibility_evidence = build_visibility_evidence(
             trial_id=str(trial_id),
             trajectory_path=trajectory_path,
             ego_actor=ego_actor,
             target_actor=str(target_actor) if target_actor is not None else None,
+            profile=profile,
+            geometry=trial_info.get("visibilityGeometry"),
         )
         save_visibility_evidence(visibility_evidence, visibility_yaml_path)
         from capability_analysis import build_capability_card, save_capability_card
+        collision_time = collision_interaction.get("key_time")
+        collision_for_profile = (
+            {"value": collision_time, "status": "derived", "unit": "s"}
+            if collision_time is not None else {"status": "unavailable"}
+        )
         capability_card = build_capability_card(
             trial_id=str(trial_id),
             trajectory_path=trajectory_path,
             trial_events=trial_events,
             action_data=action_data,
+            capability_snapshot=trial_info.get("capabilitySnapshot"),
             visibility_evidence=visibility_evidence,
+            profile_sensitivity=[
+                evaluate_profile_response_window(visibility=visibility_evidence,
+                                                 collision_time=collision_for_profile, profile=profile)
+            ] if isinstance(profile, dict) else [],
+            analysis_context={
+                "batch_id": {"value": int(batch_id), "status": "derived", "source": "Analyzer recording metadata"},
+                "scenario_archetype": {
+                    "status": "unavailable",
+                    "rationale": "No persisted scenario-archetype manifest is available for this recording.",
+                },
+            },
         )
         save_capability_card(capability_card, capability_yaml_path)
-        if not thin_parameter_space_side:
-            traj_for_desc = pd.read_csv(trajectory_path)
-            map_tracks_csv = map_tracks_path_for_dataset(dataset_name)
-            save_description_txt(
-                build_description(
-                    action_data,
-                    traj_df=traj_for_desc,
-                    map_tracks_csv=str(map_tracks_csv) if map_tracks_csv.is_file() else None,
-                    capability_card=capability_card,
-                ),
-                desc_path,
-            )
-    except Exception as e:
-        print(f"    ⚠️  Action/description failed: {e}")
+    except Exception as exc:
+        print(f"    ⚠️  Action generation failed: {exc}")
+        meta_path.unlink(missing_ok=True)
+        return False
 
     if thin_parameter_space_side:
         # IC sides: action.yaml + trajectory only. Pack-level synced_bev /
@@ -2410,6 +2085,8 @@ def process_trial_to_dir(
         del df
         return True
 
+    if progress:
+        progress("bev")
     snaps_out = nested_snapshots_dir(out_dir)
     selection_bundle: list = []
     map_tracks = None
@@ -2438,7 +2115,7 @@ def process_trial_to_dir(
                 str(snaps_out),
                 n_snapshots=max_snapshots,
                 file_prefix=f"trial_{trial_index}",
-                overview_dir=None,
+                overview_dir=str(processed_dir(out_dir)) if write_trial_context else None,
                 action_yaml_path=str(action_yaml_path),
                 conflict_window_s=conflict_window_s,
                 conflict_window_before_s=conflict_window_before_s,
@@ -2449,31 +2126,54 @@ def process_trial_to_dir(
     except Exception as e:
         print(f"    ⚠️  BEV generation failed: {e}")
 
-    if action_data is not None:
-        try:
-            from description import build_description, save_description_txt
-            from conflict_frame_selector import format_bev_frame_index
+    try:
+        from conflict_frame_selector import format_bev_frame_index
 
-            evidence = None
-            if len(selection_bundle) >= 2:
-                evidence = format_bev_frame_index(
-                    selection_bundle[0], selection_bundle[1]
-                )
-            save_description_txt(
-                build_description(
-                    action_data,
-                    snapshot_evidence=evidence,
-                    traj_df=traj_for_desc,
-                    map_tracks_csv=(
-                        str(map_tracks)
-                        if (map_tracks is not None and map_tracks.is_file())
-                        else None
-                    ),
-                ),
-                desc_path,
+        traj_for_desc = pd.read_csv(trajectory_path)
+        tracks = str(map_tracks) if map_tracks is not None and map_tracks.is_file() else None
+        selection = selection_bundle[0] if selection_bundle else None
+        filenames = selection_bundle[1] if len(selection_bundle) >= 2 else None
+        evidence = format_bev_frame_index(selection, filenames) if filenames is not None else None
+        save_description_txt(
+            build_description(action_data, snapshot_evidence=evidence, traj_df=traj_for_desc,
+                              map_tracks_csv=tracks, capability_card=capability_card),
+            desc_path,
+        )
+        if write_trial_context:
+            if progress:
+                progress("context")
+            scene = {
+                "dataset": "gpl-odd-simulated",
+                "location": location_for_meta,
+                "duration_seconds": round(float(observations[-1]["time"] - observations[0]["time"]), 3),
+                "frame_count": len(observations),
+                "agents": [{"track_id": actor.track_id, "name": actor.name, "class": actor.obj_class,
+                            "width": actor.width, "length": actor.length} for actor in registry],
+            }
+            doc = {
+                "trial_id": str(trial_id),
+                "recording": {"batch_id": batch_id, "trial_index": trial_index},
+                "cluster": trial_cluster or {},
+                "trial": {"collided": collided},
+                "scene": scene,
+            }
+            if medoid_metadata is not None:
+                from collision_vehicle import collision_interaction_to_medoid_doc
+
+                doc = {**medoid_metadata, "scene": scene}
+                collision = collision_interaction_to_medoid_doc(collision_interaction or None)
+                if collision:
+                    doc["medoid"] = {**doc["medoid"], "collision": collision}
+            write_path(out_dir, "cluster.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            write_context_md(
+                out_dir, doc, action_data, selection=selection, snap_filenames=filenames, traj_df=traj_for_desc,
+                map_tracks_csv=tracks, write_cluster=medoid_metadata is not None,
+                selected_trial_id=None if medoid_metadata is not None else trial_id,
             )
-        except Exception as e:
-            print(f"    ⚠️  description.txt failed: {e}")
+    except Exception as exc:
+        print(f"    ⚠️  Description/context generation failed: {exc}")
+        meta_path.unlink(missing_ok=True)
+        return False
 
     try:
         meta_path.unlink(missing_ok=True)

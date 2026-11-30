@@ -7,12 +7,51 @@ legacy flat filenames under ``cluster_dir`` so older packs still open.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
+import re
 from typing import Iterator, Literal, Optional, TextIO, Union
 from uuid import uuid4
 
 Kind = Literal["raw", "processed", "output"]
+_MEDOID_PACK = re.compile(r"trial([0-9]+(?:_[0-9]+)*)_medoid")
+MEDOID_ANALYSIS_FILENAME = re.compile(r"trial[0-9]+(?:_[0-9]+)*_medoid_analysis\.yaml")
+
+
+def medoid_analysis_filename(trial_id: Union[str, int]) -> str:
+    trial = str(trial_id)
+    if not re.fullmatch(r"[0-9]+(?:_[0-9]+)*", trial):
+        raise ValueError(f"Invalid medoid trial ID: {trial}")
+    return f"trial{trial}_medoid_analysis.yaml"
+
+def trial_pack_dir(cluster_dir: Union[str, Path], trial_id: Union[str, int], *, medoid: bool = False) -> Path:
+    trial = str(trial_id)
+    if not re.fullmatch(r"[0-9]+(?:_[0-9]+)*", trial):
+        raise ValueError(f"Invalid trial ID: {trial}")
+    return Path(cluster_dir) / f"trial{trial}{'_medoid' if medoid else ''}"
+
+
+def medoid_pack_dir(cluster_dir: Union[str, Path]) -> Path:
+    """Resolve the active medoid pack and keep legacy archives readable."""
+    root = Path(cluster_dir)
+    match = re.fullmatch(r"cluster([0-9]+)", root.name)
+    if not match or not root.is_dir():
+        return root
+    packs = [p for p in root.iterdir() if re.fullmatch(r"trial[0-9]+(?:_[0-9]+)*_medoid", p.name) and p.is_dir()]
+    if not packs:
+        return root
+    try:
+        manifest = json.loads((root.parent / "manifest.json").read_text(encoding="utf-8"))
+        row = next(c for c in manifest["clusters"] if str(c["label"]) == match[1])
+        expected = trial_pack_dir(root, row["trial_id"], medoid=True)
+        if expected in packs:
+            return expected
+        return root
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        if len(packs) == 1:
+            return packs[0]
+        raise ValueError(f"Ambiguous medoid packs under {root}")
 
 
 @contextmanager
@@ -75,21 +114,23 @@ _ARTIFACTS: dict[str, tuple[Kind, str]] = {
     "cluster_aggregate.json": ("processed", "cluster_aggregate.json"),
     "map_overview.jpg": ("processed", "map_overview.jpg"),
     "meta.yaml": ("processed", "meta.yaml"),
+    "clip_time.json": ("processed", "clip_time.json"),
     "medoid_trial.yaml": ("output", "medoid_trial.yaml"),
+    "medoid_analysis.yaml": ("output", "medoid_analysis.yaml"),
     "cluster_summary.yaml": ("output", "cluster_summary.yaml"),
 }
 
 
 def raw_dir(cluster_dir: Union[str, Path]) -> Path:
-    return Path(cluster_dir) / "raw"
+    return medoid_pack_dir(cluster_dir) / "raw"
 
 
 def processed_dir(cluster_dir: Union[str, Path]) -> Path:
-    return Path(cluster_dir) / "processed"
+    return medoid_pack_dir(cluster_dir) / "processed"
 
 
 def output_dir(cluster_dir: Union[str, Path]) -> Path:
-    return Path(cluster_dir) / "output"
+    return medoid_pack_dir(cluster_dir) / "output"
 
 
 def clear_pack_keep_output(pack_dir: Union[str, Path]) -> int:
@@ -266,7 +307,7 @@ def migrate_highlight_trials(cluster_dir: Union[str, Path]) -> list[str]:
     return moved
 
 
-def write_path(cluster_dir: Union[str, Path], artifact: str) -> Path:
+def write_path(cluster_dir: Union[str, Path], artifact: str, *, trial_id: Optional[str] = None) -> Path:
     """Return nested write path for a known artifact name (creates parent dirs)."""
     root = Path(cluster_dir)
     if artifact == "snapshots" or artifact == "snapshots/":
@@ -277,6 +318,13 @@ def write_path(cluster_dir: Union[str, Path], artifact: str) -> Path:
         raise KeyError(f"Unknown cluster artifact: {artifact!r}")
     kind, name = _ARTIFACTS[artifact]
     base = {"raw": raw_dir, "processed": processed_dir, "output": output_dir}[kind](root)
+    if artifact == "medoid_trial.yaml":
+        pack = _MEDOID_PACK.fullmatch(base.parent.name)
+        if pack:
+            if trial_id is not None and trial_id != pack[1]:
+                raise ValueError("Medoid output does not match the trial pack")
+            trial_id = pack[1]
+        name = medoid_analysis_filename(trial_id or "")
     base.mkdir(parents=True, exist_ok=True)
     return base / name
 
@@ -293,7 +341,19 @@ def resolve_path(
     If ``must_exist`` is False, returns the preferred nested write path even if
     missing (callers that only read should pass ``must_exist=True``).
     """
-    root = Path(cluster_dir)
+    root = medoid_pack_dir(cluster_dir)
+    if artifact == "medoid_trial.yaml":
+        pack = _MEDOID_PACK.fullmatch(root.name)
+        if pack:
+            canonical = root / "output" / medoid_analysis_filename(pack[1])
+            if canonical.is_file():
+                return canonical
+        else:
+            # Archived pre-pack outputs retain their original cluster directory.
+            matches = [p for p in (root / "output").glob("trial*_medoid_analysis.yaml")
+                       if MEDOID_ANALYSIS_FILENAME.fullmatch(p.name) and p.is_file()]
+            if len(matches) == 1:
+                return matches[0]
     if artifact in ("snapshots", "snapshots/"):
         nested = snapshots_dir(root)
         legacy = root / "snapshots"
@@ -324,6 +384,8 @@ def resolve_path(
         return flat
     if must_exist:
         return None
+    if artifact == "medoid_trial.yaml" and pack:
+        return canonical
     return nested
 
 
@@ -338,7 +400,10 @@ def migrate_flat_to_nested(cluster_dir: Union[str, Path]) -> list[str]:
         flat = root / name
         if not flat.is_file():
             continue
-        dest = write_path(root, artifact)
+        if artifact == "medoid_trial.yaml" and not _MEDOID_PACK.fullmatch(medoid_pack_dir(root).name):
+            dest = output_dir(root) / name
+        else:
+            dest = write_path(root, artifact)
         if flat.resolve() == dest.resolve():
             continue
         if dest.is_file():

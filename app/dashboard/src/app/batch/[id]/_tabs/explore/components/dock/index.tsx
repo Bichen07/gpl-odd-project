@@ -27,11 +27,9 @@ type Props = {
   trials: A.Await<ReturnType<typeof getTrials>>;
   batch: Batch;
   ego?: string;
-  k?: string;
-  s?: string;
   section?: string;
 };
-export default function Dock({ batchId, saves, trials, batch, ego, k, s, section }: Props) {
+export default function Dock({ batchId, saves, trials, batch, ego, section }: Props) {
   const [mounted, setMounted] = useState(false);
   const [replayerPrompt, setReplayerPrompt] = useState<ReplayerPrompt | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -72,14 +70,12 @@ export default function Dock({ batchId, saves, trials, batch, ego, k, s, section
                   batchId={batchId}
                   saves={saves}
                   ego={ego || "ITRI"}
-                  k={k || ""}
-                  s={s || ""}
-                  section={section}
+                  section={section === "medoid" ? undefined : section}
                 />
               </Box>
             ) : null}
             {mounted ? (
-              <SelectedRunChat batchId={batchId} ego={ego || "ITRI"} k={k || ""} s={s || ""} />
+              <SelectedRunChat batchId={batchId} ego={ego || "ITRI"} />
             ) : null}
           </DockLayoutContext.Provider>
           </OddChatSyncProvider></AnalysisModelProvider>
@@ -92,13 +88,9 @@ export default function Dock({ batchId, saves, trials, batch, ego, k, s, section
 function SelectedRunChat({
   batchId,
   ego,
-  k,
-  s,
 }: {
   batchId: string;
   ego: string;
-  k: string;
-  s: string;
 }) {
   const { replayerPrompt } = useChatUi();
   const sourceRevision = useAppSelector((state) => state.batch.replaySourceRevision);
@@ -111,8 +103,7 @@ function SelectedRunChat({
   const activeEgo = paneEgo ?? (contextEgo?.batchId === batchId && contextEgo.sourceRevision === sourceRevision
     ? contextEgo.egoName : ego);
   const savedFolder = useAppSelector((state) => state.batch.clusterAnalysisByEgo?.[activeEgo]?.folder ?? null);
-  const hasSavedAnalysis = useAppSelector((state) => state.batch.trajectoryAnalysis != null);
-  const folder = savedFolder ?? (!hasSavedAnalysis && activeEgo === ego && k && s ? `${k}_cluster_s=${s}` : null);
+  const folder = savedFolder;
   return <ChatDrawer batchId={batchId} egoName={activeEgo} folder={folder} />;
 }
 

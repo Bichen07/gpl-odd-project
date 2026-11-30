@@ -1,3 +1,4 @@
+import { medoidPackDir } from "./clusterPaths";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync, lstatSync } from "node:fs";
 import path from "node:path";
@@ -22,7 +23,8 @@ export function readSupportingTrialEvidence(
   root: string, cluster: string, trialId: string, kind: keyof typeof schemas,
 ) {
   if (!/^\d+$/.test(cluster) || !/^[\d_]+$/.test(trialId)) throw new Error("Invalid trial evidence identity");
-  const pack = path.join(root, `cluster${cluster}`);
+  const clusterDir = path.join(root, `cluster${cluster}`);
+  const pack = medoidPackDir(clusterDir, trialId);
   const trajectory = (directory: string) =>
     hash(readEvidenceFile(root, path.join(directory, "raw", "trajectory.csv"), 32 * 1024 * 1024));
   const direct = path.join(pack, "processed", `${kind}.yaml`);
@@ -31,7 +33,7 @@ export function readSupportingTrialEvidence(
     lstatSync(direct);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    const archive = path.join(pack, `trial_${trialId}`);
+    const archive = path.join(clusterDir, `trial_${trialId}`);
     if (trajectory(pack) !== trajectory(archive)) throw new Error("Different trajectory");
     file = path.join(archive, "processed", `${kind}.yaml`);
   }
@@ -49,8 +51,9 @@ export function readSupportingTrialEvidence(
 /** Read optional local conditional analyses, bound to the active medoid trajectory. */
 export function readConditionalTrialEvidence(root: string, cluster: string, trialId: string) {
   if (!/^\d+$/.test(cluster) || !/^\d+$/.test(trialId)) throw new Error("Invalid identity");
-  const pack = path.join(root, `cluster${cluster}`);
-  const archive = path.join(pack, `trial_${trialId}`);
+  const clusterDir = path.join(root, `cluster${cluster}`);
+  const pack = medoidPackDir(clusterDir, trialId);
+  const archive = pack === clusterDir ? path.join(clusterDir, `trial_${trialId}`) : pack;
   const read = (file: string, max?: number) => readEvidenceFile(root, file, max);
   const trajectoryHash = hash(read(path.join(archive, "raw", "trajectory.csv"), 32 * 1024 * 1024));
   if (trajectoryHash !== hash(read(path.join(pack, "raw", "trajectory.csv"), 32 * 1024 * 1024))) throw new Error("Different medoid trajectory");

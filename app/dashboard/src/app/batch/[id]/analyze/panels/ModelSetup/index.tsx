@@ -50,7 +50,7 @@ export default function ModelSetup({
     Model setup
   </Typography>
   <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-    Shared by Medoid, Parameter-space pair, Cluster summary, ODD Q&amp;A, and the floating Conversation on this page.
+    Shared by Medoid, Parameter-space pair, Cluster summary, ODD Q&amp;A, Conversation, and Liability attribution.
     The API key is ephemeral (sent only for each request; never stored).
   </Typography>
   <Stack spacing={2}>

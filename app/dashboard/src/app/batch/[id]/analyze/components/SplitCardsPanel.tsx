@@ -438,7 +438,7 @@ export default function SplitCardsPanel({
             card.medoidYaml && (
             <Accordion disableGutters elevation={0}>
               <AccordionSummary expandIcon={<ExpandMore />}>
-                <Typography fontSize={13}>Raw medoid_trial.yaml</Typography>
+                <Typography fontSize={13}>Raw medoid analysis YAML</Typography>
               </AccordionSummary>
               <AccordionDetails>
                 <Box component="pre" sx={{ m: 0, fontSize: 11, overflow: "auto" }}>

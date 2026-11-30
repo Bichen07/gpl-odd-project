@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Dict
 
 
@@ -30,9 +31,11 @@ def _numeric_field(section: Dict[str, Any], key: str, unit: str) -> None:
     if value.get("unit") != unit:
         raise PerceptionProfileError("{} must use unit {}".format(key, unit))
     try:
-        float(value.get("value"))
+        number = float(value.get("value"))
     except (TypeError, ValueError):
         raise PerceptionProfileError("{} needs a numeric value".format(key))
+    if isinstance(value.get("value"), bool) or not math.isfinite(number):
+        raise PerceptionProfileError("{} needs a finite numeric value".format(key))
 
 
 def validate_profile(profile: Dict[str, Any]) -> Dict[str, Any]:

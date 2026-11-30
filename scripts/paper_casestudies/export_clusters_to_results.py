@@ -36,6 +36,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "app/analyzer/src"))
+from cluster_paths import trial_pack_dir, write_path
+
 DATA = REPO / "data" / "paper_casestudies"
 RESULTS = REPO / "results"
 MANIFEST = Path(__file__).resolve().parent / "manifest.json"
@@ -261,9 +264,8 @@ def _export_one(
         cj["cluster"]["collision_rate"] = round(
             cj["cluster"]["collision_count"] / n, 4
         )
-        cdir = source_dir / f"cluster{lab}"
-        cdir.mkdir(exist_ok=True)
-        (cdir / "cluster.json").write_text(
+        cdir = trial_pack_dir(source_dir / f"cluster{lab}", m["trial_id"], medoid=True)
+        write_path(cdir, "cluster.json").write_text(
             json.dumps(cj, indent=2), encoding="utf-8"
         )
 

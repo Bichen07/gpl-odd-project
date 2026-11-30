@@ -160,7 +160,7 @@ export default function MedoidAnalysis({
               </Button>
             )}
             <Typography variant="caption" color="text.secondary">
-              Writes <code>clusterN/output/medoid_trial.yaml</code>. Browse one cluster at a
+              Writes <code>clusterN/trialID_medoid/output/trialID_medoid_analysis.yaml</code>. Browse one cluster at a
               time below (process BEV + context + result).
             </Typography>
           </Stack>

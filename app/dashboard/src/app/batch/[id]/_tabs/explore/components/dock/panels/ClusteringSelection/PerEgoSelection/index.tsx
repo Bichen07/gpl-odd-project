@@ -20,7 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import Tooltip from "@mui/material/Tooltip";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ClusteringResult,
@@ -131,7 +131,6 @@ export default function PerEgoSelection({
   egoName?: string;
 }) {
   const dispatch = useAppDispatch();
-  const router = useRouter();
   const routeParams = useParams();
 
   const [editing, setEditing] = useState<{
@@ -333,6 +332,24 @@ export default function PerEgoSelection({
     if (index < 0) return null;
     return buildAnalysisContext(clusteringResult, index);
   }, [clusteringResult, results, buildAnalysisContext]);
+
+  const selectedAssessmentRun = currentAnalysis?.folder;
+  useEffect(() => {
+    if (egoName !== "ITRI") return;
+    dispatch(batchSlice.actions.setCollisionAssessedTrialIds([]));
+    if (!batchId || !selectedAssessmentRun) return;
+    const request = new AbortController();
+    const lookup = new URLSearchParams({ batchId: String(batchId), egoName, run: selectedAssessmentRun });
+    fetch(`/api/collision-assessments?${lookup}`, { signal: request.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!request.signal.aborted && Array.isArray(data?.trial_ids)) {
+          dispatch(batchSlice.actions.setCollisionAssessedTrialIds(data.trial_ids.map(String)));
+        }
+      })
+      .catch(() => {/* A missing report index leaves the highlights empty. */});
+    return () => request.abort();
+  }, [batchId, egoName, selectedAssessmentRun, trajectoryAnalysis, dispatch]);
 
   const [selectedMedoidLabels, setSelectedMedoidLabels] = useState<Set<string>>(
     new Set(),
@@ -1029,24 +1046,6 @@ export default function PerEgoSelection({
     setEditing(newEditing);
   }, [clusteringResult]);
 
-  const handleSelectAndAnalyze = useCallback(() => {
-    if (clusteringResult == null) return;
-    const sil = (clusteringResult.scores as { silhouetteScore?: number })
-      ?.silhouetteScore;
-    const k = Object.keys(clusteringResult.trialOrder ?? {}).filter(
-      (label) => Number(label) >= 0
-    ).length;
-    const batchId = Array.isArray(routeParams?.id)
-      ? routeParams?.id[0]
-      : routeParams?.id;
-    const sParam = sil != null ? sil.toFixed(4) : "";
-    router.push(
-      `/batch/${batchId}/analyze?ego=${encodeURIComponent(
-        egoName
-      )}&k=${k}&s=${sParam}`
-    );
-  }, [clusteringResult, routeParams, router, egoName]);
-
   if (trajectoryAnalysis == null) {
     return <Typography></Typography>;
   }
@@ -1067,26 +1066,6 @@ export default function PerEgoSelection({
       {Object.entries(integrityErrors).map(([folder, reason]) => (
         <Alert key={folder} severity="warning">Analysis unavailable for {folder}. {reason}</Alert>
       ))}
-      <Tooltip
-        title={
-          clusteringResult == null
-            ? "Select a clustering result below first"
-            : "Open the LLM analysis page for the selected clustering result"
-        }
-      >
-        <span>
-          <Button
-            variant="contained"
-            size="small"
-            fullWidth
-            disabled={clusteringResult == null}
-            onClick={handleSelectAndAnalyze}
-            sx={{ mb: 1 }}
-          >
-            Select and analyze
-          </Button>
-        </span>
-      </Tooltip>
       {hasHighlightData && currentAnalysis && (
         <Accordion elevation={0} disableGutters square defaultExpanded>
           <AccordionSummary expandIcon={<ExpandMore />}>

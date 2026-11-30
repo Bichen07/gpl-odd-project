@@ -140,8 +140,10 @@ def estimate_clip_start_from_cluster_json(trial_dir: Path) -> Optional[float]:
 def load_clip_start(trial_dir: Path, trial_id: Optional[str] = None) -> Optional[float]:
     """Load clip start from ``clip_time.json``, config+CSV, local traj, or Payload."""
     root = Path(trial_dir)
-    clip_path = root / "clip_time.json"
-    if clip_path.is_file():
+    clip_path = _resolve(root, "clip_time.json")
+    if clip_path is None and (root / "clip_time.json").is_file():
+        clip_path = root / "clip_time.json"
+    if clip_path is not None and clip_path.is_file():
         try:
             data = json.loads(clip_path.read_text(encoding="utf-8"))
             if data.get("clip_start_esmini_s") is not None:
@@ -189,7 +191,7 @@ def write_clip_time(
     source: str = "clip_conditions.yaml",
 ) -> Path:
     """Persist clip metadata next to medoid artifacts."""
-    path = Path(trial_dir) / "clip_time.json"
+    path = _cluster_paths().write_path(trial_dir, "clip_time.json")
     doc = {
         "clip_start_esmini_s": round(float(clip_start), 3),
         "time_origin": "analysis_clip_conditions",

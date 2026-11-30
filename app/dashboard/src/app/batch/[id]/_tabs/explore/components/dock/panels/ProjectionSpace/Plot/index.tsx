@@ -17,6 +17,7 @@ import {
   ToggleButtonGroup,
   Select,
   Button,
+  Tooltip,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import { toggleButtonGroupClasses } from "@mui/material/ToggleButtonGroup";
@@ -39,11 +40,16 @@ import createScatterplot from "regl-scatterplot";
 import { noiseColor } from "@/app/_shared/utils";
 import {
   CLUSTER_HIGHLIGHT_STYLE,
+  COLLISION_ASSESSED_STYLE,
+  OTHER_CLUSTER_OPACITY,
+  OTHER_CLUSTER_OPACITY_INDEX,
   REPLAYER_TRACE_STYLE,
+  collisionAssessedTrialIdSet,
+  focusedClusterLabels,
 } from "@/app/_shared/utils/clusterHighlightRoles";
 import { createRightClickTraceHandlers } from "@/app/_shared/utils/rightClickTrace";
 import { clusterLabelForTrial } from "@/app/_shared/utils/replayerFocusTrial";
-import { mergeToggleTrialIds } from "@/app/_shared/utils/scatterSelectionMerge";
+import { addTrialIds, removeTrialId } from "@/app/_shared/utils/scatterSelectionMerge";
 import { Settings } from "@mui/icons-material";
 import { interactionSlice } from "../../../../../redux/slices/interaction";
 
@@ -179,6 +185,16 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     () => new Set(Object.values(clusterAnalysis?.medoids ?? {})),
     [clusterAnalysis],
   );
+  const showCollisionAssessed = useAppSelector(
+    (state) => state.batch.showCollisionAssessed,
+  );
+  const collisionAssessedTrialIds = useAppSelector(
+    (state) => state.batch.collisionAssessedTrialIds,
+  );
+  const assessedTrialIds = useMemo(
+    () => collisionAssessedTrialIdSet(collisionAssessedTrialIds),
+    [collisionAssessedTrialIds],
+  );
   const shapeStrings = useAppSelector((state) => state.batch.shapeStrings);
   const selectedMetric = useAppSelector((state) => state.batch.selectedMetric);
 
@@ -203,6 +219,9 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const ctrlHeldRef = useRef(false);
   const ctrlHighlightGestureRef = useRef(false);
   const suppressDeselectRef = useRef(false);
+  const clickGestureRef = useRef(false);
+  const clickGestureTokenRef = useRef(0);
+  const pointOrderRef = useRef<string[]>([]);
   const highlightRolesRef = useRef(highlightRolesByTrialId);
   highlightRolesRef.current = highlightRolesByTrialId;
   const selectedTrialIdsRef = useRef(selectedTrialIds);
@@ -269,6 +288,15 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     }
     return markers;
   }, [points, egoName, selectedTrialIds, highlightRolesByTrialId, pointsDrawnEpoch]);
+  const assessedMarkerIndices = useMemo(() => {
+    if (!showCollisionAssessed || assessedTrialIds.size === 0) return [] as number[];
+    const order = globalStorage.trialOrder[egoName] ?? [];
+    const indices: number[] = [];
+    for (let i = 0; i < order.length; i++) {
+      if (assessedTrialIds.has(String(order[i]))) indices.push(i);
+    }
+    return indices;
+  }, [points, egoName, showCollisionAssessed, assessedTrialIds, pointsDrawnEpoch]);
   const traceMarkerIndices = useMemo(() => {
     const ids = new Set(
       Object.values(replayerTraceByCluster ?? {}).map(String),
@@ -430,10 +458,8 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       lassoMinDelay: 10,
       lassoMinDist: 2,
       lassoInitiator: false,
-      // Left button is dedicated to selection: left-click toggles a trial in
-      // the selection, left-drag lasso adds trials. Merge is applied in our
-      // Redux handlers (plain left = former Ctrl+left). Panning uses the
-      // middle mouse button.
+      // Left click adds a trial. Ctrl+left click removes one trial. Left-drag
+      // lasso adds trials. Panning uses the middle mouse button.
       mouseMode: "lasso",
       ...({
         actionKeyMap: {
@@ -446,7 +472,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       sizeBy: "value1",
       colorBy: "value1",
       opacityBy: "value2",
-      opacity: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+      opacity: [1.0, 1.0, 1.0, OTHER_CLUSTER_OPACITY, 1.0, 1.0, 1.0],
 
       xScale: globalStorage.scaleX as any,
       yScale: globalStorage.scaleY as any,
@@ -486,12 +512,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
         .map((index) => trialOrder[index])
         .filter((id): id is string => id != null && id !== "");
 
-      if (reported.length === 0) return;
-
-      // Highlight single-click is handled in mouseup (reliable hit-test).
-      if (isHighlight && reported.length === 1) {
-        return;
-      }
+      if (reported.length === 0 || clickGestureRef.current) return;
 
       const currentSet = new Set(currentSelection.value.map(String));
       if (
@@ -505,7 +526,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       const roleIds = isHighlight
         ? Object.keys(highlightRolesRef.current)
         : [];
-      const merged = mergeToggleTrialIds({
+      const merged = addTrialIds({
         currentIds: currentSelection.value,
         reportedIds: reported,
         lockedRoleIds: roleIds,
@@ -533,12 +554,13 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     });
 
     plot.subscribe("deselect", () => {
-      if (suppressDeselectRef.current) return;
+      if (suppressDeselectRef.current || clickGestureRef.current) return;
       dispatch(batchSlice.actions.clearTrialSelection());
       dispatch(interactionSlice.actions.record(panelName + ".deselect"));
     });
 
     plot.subscribe("lassoEnd", () => {
+      if (clickGestureRef.current) return;
       const currentSelection = selectedTrialIdsRef.current;
       const isHighlight = currentSelection.by === "highlight";
 
@@ -554,7 +576,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       const roleIds = isHighlight
         ? Object.keys(highlightRolesRef.current)
         : [];
-      const merged = mergeToggleTrialIds({
+      const merged = addTrialIds({
         currentIds: currentSelection.value,
         reportedIds: reported,
         lockedRoleIds: roleIds,
@@ -584,7 +606,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     let midPanning = false;
     let lastPanX = 0;
     let lastPanY = 0;
-    let ctrlHighlightDown: { x: number; y: number } | null = null;
+    let ctrlHighlightDown: { x: number; y: number; ctrl: boolean } | null = null;
 
     const findNearestTrialId = (clientX: number, clientY: number) => {
       if (panCanvas == null || livePlotRef.current !== plot) return null;
@@ -592,8 +614,11 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       const rect = panCanvas.getBoundingClientRect();
       const localX = clientX - rect.left;
       const localY = clientY - rect.top;
+      const selectedSize = Number(plot.get?.("pointSizeSelected")) || 16;
+      const zoom = Math.max(1, Number(cameraController?.scaling?.[0]) || 1);
+      const growth = zoom > 1 ? Math.asinh(zoom) / Math.asinh(1) : 1;
       let bestIdx = -1;
-      let bestDist = 14;
+      let bestDist = Math.max(24, (selectedSize * growth) / 2 + 10);
       for (let i = 0; i < trialOrder.length; i++) {
         try {
           const pos = plot.getScreenPosition(i);
@@ -608,6 +633,23 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
         }
       }
       return bestIdx >= 0 ? String(trialOrder[bestIdx]) : null;
+    };
+
+    const paintSelection = (ids: string[]) => {
+      const trialOrder = pointOrderRef.current.length
+        ? pointOrderRef.current
+        : globalStorage.trialOrder[egoName] ?? [];
+      const want = new Set(ids.map(String));
+      const indices: number[] = [];
+      for (let i = 0; i < trialOrder.length; i++) {
+        if (want.has(String(trialOrder[i]))) indices.push(i);
+      }
+      try {
+        (plot as { select?: (points: number[], options: { preventEvent: boolean }) => void })
+          .select?.(indices, { preventEvent: true });
+      } catch {
+        /* The plot may be drawing. */
+      }
     };
 
     const onPanMouseDown = (event: globalThis.MouseEvent) => {
@@ -638,49 +680,59 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     };
     const onSelectMouseDown = (event: globalThis.MouseEvent) => {
       if (event.button !== 0) return;
-      const isHighlight = selectedTrialIdsRef.current.by === "highlight";
-      ctrlHighlightGestureRef.current = isHighlight;
-      ctrlHighlightDown = isHighlight
-        ? { x: event.clientX, y: event.clientY }
-        : null;
+      ctrlHighlightGestureRef.current = selectedTrialIdsRef.current.by === "highlight";
+      ctrlHighlightDown = { x: event.clientX, y: event.clientY, ctrl: event.ctrlKey || event.metaKey };
     };
     const onSelectMouseUp = (event: globalThis.MouseEvent) => {
-      if (
-        ctrlHighlightDown != null &&
-        selectedTrialIdsRef.current.by === "highlight"
-      ) {
-        const dx = event.clientX - ctrlHighlightDown.x;
-        const dy = event.clientY - ctrlHighlightDown.y;
-        const isClick = dx * dx + dy * dy < 25;
-        if (isClick) {
-          const trialId = findNearestTrialId(event.clientX, event.clientY);
-          if (trialId != null) {
-            const roleIds = Object.keys(highlightRolesRef.current);
-            const merged = mergeToggleTrialIds({
-              currentIds: selectedTrialIdsRef.current.value,
-              reportedIds: [trialId],
-              lockedRoleIds: roleIds,
-            });
-            dispatch(
-              batchSlice.actions.setSelectedTrialIds({
-                by: "highlight",
-                value: merged,
-              }),
-            );
-            dispatch(interactionSlice.actions.record(panelName + ".select"));
-          }
-        }
+      if (ctrlHighlightDown == null || event.button !== 0) {
+        ctrlHighlightDown = null;
+        return;
       }
+      const dx = event.clientX - ctrlHighlightDown.x;
+      const dy = event.clientY - ctrlHighlightDown.y;
+      const removeOnly = ctrlHighlightDown.ctrl || event.ctrlKey || event.metaKey;
+      const isClick = dx * dx + dy * dy < 36;
       ctrlHighlightDown = null;
+      if (!isClick) return;
+      const trialId = findNearestTrialId(event.clientX, event.clientY);
+      if (trialId == null) return;
+      const gesture = ++clickGestureTokenRef.current;
+      clickGestureRef.current = true;
+      const current = selectedTrialIdsRef.current;
+      const isHighlight = current.by === "highlight";
+      const roleIds = isHighlight ? Object.keys(highlightRolesRef.current) : [];
+      const merged = removeOnly
+        ? removeTrialId({ currentIds: current.value, trialId, lockedRoleIds: roleIds })
+        : addTrialIds({ currentIds: current.value, reportedIds: [trialId], lockedRoleIds: roleIds });
+      dispatch(
+        batchSlice.actions.setSelectedTrialIds({
+          by: isHighlight ? "highlight" : current.by || "mfpca",
+          value: merged,
+        }),
+      );
+      if (merged.length === 1) {
+        dispatch(batchSlice.actions.setSelectedTrialId(merged[0]));
+      } else if (merged.length === 0) {
+        dispatch(batchSlice.actions.setSelectedTrialId(null));
+      }
+      dispatch(interactionSlice.actions.record(panelName + ".select"));
+      const restoreHighlight = () => {
+        if (clickGestureTokenRef.current !== gesture) return;
+        paintSelection(merged);
+      };
+      requestAnimationFrame(restoreHighlight);
+      setTimeout(restoreHighlight, 0);
       setTimeout(() => {
+        if (clickGestureTokenRef.current !== gesture) return;
         ctrlHighlightGestureRef.current = false;
-      }, 0);
+        clickGestureRef.current = false;
+      }, 400);
     };
     panCanvas?.addEventListener("mousedown", onPanMouseDown, { passive: false });
-    panCanvas?.addEventListener("mousedown", onSelectMouseDown, { passive: true });
+    panCanvas?.addEventListener("mousedown", onSelectMouseDown, true);
     window.addEventListener("mousemove", onPanMouseMove, { passive: true });
     window.addEventListener("mouseup", onPanMouseUp, { passive: true });
-    window.addEventListener("mouseup", onSelectMouseUp, { passive: true });
+    window.addEventListener("mouseup", onSelectMouseUp, true);
     panCanvas?.addEventListener("auxclick", onAuxClick);
 
     const removeRightClickTrace = createRightClickTraceHandlers({
@@ -717,7 +769,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             }),
           );
         } else {
-          // Same as Ctrl+left click: add without clearing existing selection.
+          // Right click adds this trial without clearing the current selection.
           const next = [
             ...new Set([...current.value.map(String), String(trialId)]),
           ];
@@ -737,10 +789,10 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       if (livePlotRef.current === plot) livePlotRef.current = null;
       removeRightClickTrace();
       panCanvas?.removeEventListener("mousedown", onPanMouseDown);
-      panCanvas?.removeEventListener("mousedown", onSelectMouseDown);
+      panCanvas?.removeEventListener("mousedown", onSelectMouseDown, true);
       window.removeEventListener("mousemove", onPanMouseMove);
       window.removeEventListener("mouseup", onPanMouseUp);
-      window.removeEventListener("mouseup", onSelectMouseUp);
+      window.removeEventListener("mouseup", onSelectMouseUp, true);
       panCanvas?.removeEventListener("auxclick", onAuxClick);
       try {
         plot.destroy();
@@ -850,6 +902,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
         const filteredIndices = [];
         const selectedIndices = [];
         const medoidIndices: number[] = [];
+        const focusLabels = focusedClusterLabels(clusteringResult?.data, selectedTrialIds.value);
         for (let i = 0; i < newPoints.length; i++) {
           const trialId = globalStorage.trialOrder[egoName][i];
           const trial = trajectoryAnalysis?.trials[trialId];
@@ -929,8 +982,9 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
             newPoints[i][2] = metricValue;
           }
-          // newPoints[i][3] = labelNumber;
-          // newPoints[i][3] = passed ? 0 : 1;
+          if (focusLabels && !focusLabels.has(String(label))) {
+            newPoints[i][3] = OTHER_CLUSTER_OPACITY_INDEX;
+          }
         }
         try {
           suppressDeselectRef.current = true;
@@ -1018,6 +1072,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     }
 
     globalStorage.trialOrder[egoName] = trialOrder;
+    pointOrderRef.current = trialOrder;
 
     drawPoints(
       trajectoryAnalysis,
@@ -1270,6 +1325,30 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
                   }
                 })}
             {pointsDrawnEpoch > 0 &&
+              assessedMarkerIndices.map((markerIndex) => {
+                try {
+                  const point = scatterplot?.getScreenPosition(markerIndex);
+                  if (!point) return null;
+                  const [cx, cy] = point;
+                  const half = COLLISION_ASSESSED_STYLE.half;
+                  return (
+                    <rect
+                      key={`assessed-${markerIndex}`}
+                      x={cx - half}
+                      y={cy - half}
+                      width={half * 2}
+                      height={half * 2}
+                      fill="none"
+                      stroke={COLLISION_ASSESSED_STYLE.color}
+                      strokeWidth={2.5}
+                      style={{ pointerEvents: "none" }}
+                    />
+                  );
+                } catch {
+                  return null;
+                }
+              })}
+            {pointsDrawnEpoch > 0 &&
               traceMarkerIndices.map((traceMarkerIndex) => {
                 try {
                   const point =
@@ -1431,6 +1510,24 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             {"Axes"}
             <ArrowDropDownIcon />
           </ToggleButton>
+          <Tooltip
+            title={COLLISION_ASSESSED_STYLE.title}
+          >
+            <ToggleButton
+              value="collision-assessed"
+              size="small"
+              selected={showCollisionAssessed}
+              aria-pressed={showCollisionAssessed}
+              onChange={() => {
+                dispatch(
+                  batchSlice.actions.setShowCollisionAssessed(!showCollisionAssessed),
+                );
+              }}
+              sx={{ textWrap: "nowrap" }}
+            >
+              {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
+            </ToggleButton>
+          </Tooltip>
           {/* <Select */}
           {/*   sx={{ maxHeight: "35px", fontSize: 14 }} */}
           {/*   value={umapIndex} */}

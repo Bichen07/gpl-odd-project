@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from .paths import run_artifact_path, run_batch_identity, run_source_dir
+from .paths import analyzer_cluster_paths, run_artifact_path, run_batch_identity, run_source_dir
 
 BRIEFING_FILENAME = "odd_chat_briefing.json"
 
@@ -66,14 +66,7 @@ def _read_yaml(p: Path) -> Optional[Dict[str, Any]]:
 
 
 def _resolve_artifact(cluster_dir: Path, name: str) -> Optional[Path]:
-    """Nested (output/<name>) then flat (<name>) layout, matching cluster_paths.resolve_path."""
-    nested = cluster_dir / "output" / name
-    if nested.is_file():
-        return nested
-    flat = cluster_dir / name
-    if flat.is_file():
-        return flat
-    return None
+    return analyzer_cluster_paths().resolve_path(cluster_dir, name, must_exist=True)
 
 
 def _truncate(text: Optional[str], max_chars: int = 320) -> Optional[str]:
@@ -114,7 +107,7 @@ def build_briefing(run_dir: Path) -> Dict[str, Any]:
         medoid = _read_yaml(_resolve_artifact(cluster_dir, "medoid_trial.yaml") or Path("/nonexistent"))
         summary = _read_yaml(_resolve_artifact(cluster_dir, "cluster_summary.yaml") or Path("/nonexistent"))
         if medoid is None:
-            missing.append(f"cluster{cid}: no medoid_trial.yaml")
+            missing.append(f"cluster{cid}: no medoid analysis YAML")
         if summary is None:
             missing.append(f"cluster{cid}: no cluster_summary.yaml")
 
@@ -218,10 +211,12 @@ def build_briefing(run_dir: Path) -> Dict[str, Any]:
 def _harvest_open_questions(run_dir: Path) -> List[str]:
     """Best-effort scrape of any ``open_questions:`` list left by medoid/pair/summary YAML."""
     out: List[str] = []
-    for p in run_source_dir(run_dir).glob("cluster*/output/*.yaml"):
-        doc = _read_yaml(p)
-        if isinstance(doc, dict) and isinstance(doc.get("open_questions"), list):
-            out.extend(str(q) for q in doc["open_questions"])
+    for cluster in run_source_dir(run_dir).glob("cluster[0-9]*"):
+        for name in ("medoid_trial.yaml", "cluster_summary.yaml"):
+            artifact = _resolve_artifact(cluster, name)
+            doc = _read_yaml(artifact) if artifact else None
+            if isinstance(doc, dict) and isinstance(doc.get("open_questions"), list):
+                out.extend(str(q) for q in doc["open_questions"])
     for p in run_dir.glob("parameter_space_pairs/*/output/*.yaml"):
         doc = _read_yaml(p)
         if isinstance(doc, dict) and isinstance(doc.get("open_questions"), list):

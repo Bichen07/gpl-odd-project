@@ -1,7 +1,9 @@
 "use client";
 
+import TrialAssessment from "@/app/batch/[id]/_components/TrialAssessment";
+import type { SelectedAnalysis } from "@/app/api/trial-assessment/selectedAnalysis";
 import { useChatUi, type ReplayerPrompt } from "../../chatContext";
-import { verifiedCaseStudyMotion } from "@/app/_shared/utils/savedAnalysisArchive";
+import { CASE_STUDY_3, verifiedCaseStudyMotion } from "@/app/_shared/utils/savedAnalysisArchive";
 import chroma from "chroma-js";
 import { SVGScene } from "@pixi-essentials/svg";
 import {
@@ -19,6 +21,7 @@ import {
 import {
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -26,6 +29,7 @@ import {
   Slider,
   Stack,
   Typography,
+  ListSubheader,
   Menu,
   MenuItem,
   Tooltip,
@@ -110,18 +114,6 @@ type AnnotationDocument = {
   run: string;
   capability?: { verdict?: string; detection?: string };
   visibility?: string;
-  conditional?: ConditionalEvidence[];
-};
-
-type ConditionalEvidence = {
-  sha256: string;
-  document: {
-    status: string; profile: { profile_id: string; response_delay_s: { value: number }; visibility: { horizontal_fov_deg: { value: number }; far_range_m: { value: number } }; vehicle_dimensions_m: { ego: { length: number; width: number }; target: { length: number; width: number } } };
-    fov_range_opportunity?: { time_s: number; range_m: number; left_censored: boolean } | null;
-    assumed_response_s?: number;
-    scenarios?: { id: string; deceleration_mps2: number; sampled_overlap: boolean; first_sampled_overlap_s: number | null }[];
-    limitations: string[];
-  };
 };
 
 const EVENT_CONTEXT_SECONDS = 1.8;
@@ -174,6 +166,7 @@ const Replayer = () => {
     ? routeParams?.id[0]
     : routeParams?.id;
   const containerRef = useRef<HTMLDivElement>(null);
+  const mainCanvasContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playback = useRef<ReplayClock>({ seconds: 0, revision: -1, frameMs: 0, playing: false });
   const sTypographyRef = useRef<HTMLDivElement>(null);
@@ -202,7 +195,16 @@ const Replayer = () => {
   const [motionCoverage, setMotionCoverage] = useState<string[]>([]);
   const [motionLoading, setMotionLoading] = useState(false);
   const [showConditional, setShowConditional] = useState(false);
-  const [conditionalProfile, setConditionalProfile] = useState("");
+  const [attributionWidth, setAttributionWidth] = useState(340);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => setAttributionWidth(el.clientWidth >= 1100 ? 400 : 340);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const timeOrS = useAppSelector((state) => state.batch.timeOrS);
   const durationMode = useAppSelector((state) => state.batch.durationMode);
   const savedTrials = useMemo(() => {
@@ -239,6 +241,7 @@ const Replayer = () => {
   const selectedTrialIds = useAppSelector(
     (state) => state.batch.selectedTrialIds,
   );
+  const comparisonTrialId = selectedTrialIds.value.length === 1 ? String(selectedTrialIds.value[0]) : null;
   const replayerTraceTrialId = useAppSelector(
     (state) => state.batch.replayerTraceTrialId,
   );
@@ -369,6 +372,10 @@ const Replayer = () => {
   const [annotationsByPanel, setAnnotationsByPanel] = useState<
     Record<string, AnnotationDocument>
   >({});
+  const [annotationsByTrial, setAnnotationsByTrial] = useState<Record<string, AnnotationDocument>>({});
+  const [trialTimelines, setTrialTimelines] = useState<Record<string, SelectedAnalysis["markers"]>>({});
+  const [timelineEnabled, setTimelineEnabled] = useState<Record<string, boolean>>({});
+  const [timelineMenu, setTimelineMenu] = useState<HTMLElement | null>(null);
   const [selectedAnnotation, setSelectedAnnotation] = useState<
     (ReplayerAnnotation & Pick<AnnotationDocument, "evidenceUrl" | "capability" | "visibility">) | null
   >(null);
@@ -499,38 +506,52 @@ const Replayer = () => {
     const controller = new AbortController();
     setAnnotationsByPanel({});
     const load = async () => {
-      const loaded: Record<string, AnnotationDocument> = {};
+      const byPanel: Record<string, AnnotationDocument> = {};
+      const byTrial: Record<string, AnnotationDocument> = {};
+      const requests: { egoName: string; label: string; trial: string }[] = [];
       for (const [egoName, rawContext] of Object.entries(clusterAnalysisByEgo ?? {})) {
-        const context = rawContext;
-        const folder = typeof context?.folder === "string" ? context.folder : null;
+        const folder = typeof rawContext?.folder === "string" ? rawContext.folder : null;
         if (!folder) continue;
-        for (const [label, trial] of Object.entries(context?.medoids ?? {})) {
-          try {
-            const query = new URLSearchParams({ batch: String(batchId), ego: egoName, run: folder, cluster: label, trial: String(trial) });
-            const evidenceUrl = `/api/replayer-evidence?${query}`;
-            const response = await fetch(evidenceUrl, { signal: controller.signal });
-            if (!response.ok) continue;
-            const data = await response.json();
-            if (data.status === "ok") {
-              let conditional: ConditionalEvidence[] = [];
-              try {
-                const extra = await fetch(`${evidenceUrl}&kind=conditional`, { signal: controller.signal });
-                if (extra.ok) conditional = (await extra.json()).artifacts ?? [];
-              } catch { /* Optional for older analysis packs. */ }
-              loaded[`${egoName}:${label}`] = { ...data.annotations, run: folder, evidenceUrl, capability: data.capability, visibility: data.visibility, conditional };
-            }
-          } catch {
-            // The artifact is optional for older packs. Do not substitute prose.
-          }
+        for (const [label, trial] of Object.entries(rawContext?.medoids ?? {})) {
+          requests.push({ egoName, label, trial: String(trial) });
+        }
+        const data = clusteringResult?.[egoName]?.data;
+        for (const trialId of selectedTrialIds.value.map(String)) {
+          if (requests.some((item) => item.egoName === egoName && item.trial === trialId)) continue;
+          const row = data?.[trialId] ?? data?.[Number(trialId)];
+          const label = row?.label;
+          if (label === undefined || label === null || String(label) === "-1") continue;
+          requests.push({ egoName, label: String(label), trial: trialId });
         }
       }
-      if (!controller.signal.aborted) setAnnotationsByPanel(loaded);
+      for (const request of requests) {
+        const folder = clusterAnalysisByEgo?.[request.egoName]?.folder;
+        if (typeof folder !== "string") continue;
+        try {
+          const query = new URLSearchParams({ batch: String(batchId), ego: request.egoName, run: folder, cluster: request.label, trial: request.trial });
+          const evidenceUrl = `/api/replayer-evidence?${query}`;
+          const response = await fetch(evidenceUrl, { signal: controller.signal });
+          if (!response.ok) continue;
+          const data = await response.json();
+          if (data.status !== "ok") continue;
+          const document = { ...data.annotations, run: folder, evidenceUrl, capability: data.capability, visibility: data.visibility };
+          byTrial[request.trial] = document;
+          const panelKey = `${request.egoName}:${request.label}`;
+          if (!byPanel[panelKey]) byPanel[panelKey] = document;
+        } catch {
+          // The artifact is optional for older packs. Do not substitute prose.
+        }
+      }
+      if (!controller.signal.aborted) {
+        setAnnotationsByPanel(byPanel);
+        setAnnotationsByTrial(byTrial);
+      }
     };
     void load();
     return () => {
       controller.abort();
     };
-  }, [batchId, clusterAnalysisByEgo]);
+  }, [batchId, clusterAnalysisByEgo, clusteringResult, selectedTrialIds]);
 
   useEffect(() => {
     setDisplayTimeSec(currentPlayhead());
@@ -553,7 +574,7 @@ const Replayer = () => {
     };
   } | null>(null);
 
-  const [trajectories, setTrajectories] = useState<
+  const [bulkTrajectories, setTrajectories] = useState<
     | {
         [egoName: string]: {
           [trialId: string]: TrajectoryResponseData;
@@ -561,6 +582,69 @@ const Replayer = () => {
       }
     | undefined
   >(undefined);
+
+  // Load a single exact motion record independently of the bulk ZIP when the
+  // archived save and clustering are recognized. Keep it scoped to this selection.
+  const pinnedRun = clusterAnalysisByEgo?.ITRI?.folder;
+  const itriAnalysis = trajectoryAnalysis?.ITRI;
+  const motionFile = itriAnalysis?.trajectoriesFileinfo;
+  const pinnedMotion = batchId === "8" && !!motionFile &&
+      (motionFile.url === CASE_STUDY_3.motionUrl || !!verifiedCaseStudyMotion(batchId, "ITRI", itriAnalysis?.id, motionFile)) ||
+    batchId === "7" && String(motionFile?.id) === "20591" &&
+      /^https?:\/\/(?:gpl-odd-payloadcms\.chiu41\.com|140\.113\.208\.174:3020)\/api\/documents\/file\/trajectories-270\.zip$/.test(motionFile?.url ?? "") ||
+    batchId === "9" && String(motionFile?.id) === "24030" &&
+      /^https?:\/\/(?:gpl-odd-payloadcms\.chiu41\.com|140\.113\.208\.174:3020)\/api\/documents\/file\/trajectories-259\.zip$/.test(motionFile?.url ?? "");
+  const focusKey = pinnedMotion && batchId && pinnedRun && comparisonTrialId
+    ? `${batchId}:${pinnedRun}:${comparisonTrialId}` : null;
+  const receiveTrialTimeline = useCallback((events: SelectedAnalysis["markers"], _origin: "generated" | "replay_evidence" = "generated") => {
+    void _origin;
+    if (comparisonTrialId) setTrialTimelines((current) => ({ ...current, [comparisonTrialId]: events }));
+  }, [comparisonTrialId]);
+  const selectedTimelineKey = selectedTrialIds.value.map(String).filter((id) => /^\d+$/.test(id)).sort().join(",");
+  useEffect(() => {
+    if (!batchId || !pinnedRun || !pinnedMotion) return undefined;
+    const ids = selectedTimelineKey ? selectedTimelineKey.split(",").slice(0, 8) : [];
+    if (!ids.length) {
+      setTrialTimelines({});
+      return undefined;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      const loaded: Record<string, SelectedAnalysis["markers"]> = {};
+      for (const trial of ids) {
+        try {
+          const query = new URLSearchParams({ batch: batchId, ego: "ITRI", run: pinnedRun, trial, purpose: "assessment" });
+          const response = await fetch(`/api/trial-assessment?${query}`, { signal: controller.signal });
+          if (!response.ok) continue;
+          const report = await response.json();
+          const events = report?.analysis_artifact?.replay_timeline;
+          if (Array.isArray(events) && events.length) loaded[trial] = events;
+        } catch { /* This trial may have no saved analysis. */ }
+      }
+      if (!controller.signal.aborted) setTrialTimelines((current) => ({ ...loaded, ...current }));
+    })();
+    return () => controller.abort();
+  }, [batchId, pinnedRun, pinnedMotion, selectedTimelineKey]);
+  const [focusMotion, setFocusMotion] = useState<{ key: string; record: TrajectoryResponseData } | null>(null);
+  const bulkHasFocus = !!(comparisonTrialId && bulkTrajectories?.ITRI?.[comparisonTrialId]);
+  useEffect(() => {
+    if (!focusKey || !batchId || !pinnedRun || !comparisonTrialId || bulkHasFocus) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ batch: batchId, ego: "ITRI", run: pinnedRun, trial: comparisonTrialId });
+    void fetch(`/api/trial-assessment?${query}`, { signal: controller.signal })
+      .then(async (response: Response) => response.ok ? await response.json() as TrajectoryResponseData : null)
+      .then((record) => {
+        if (!controller.signal.aborted && record && String(record.trialId) === comparisonTrialId) {
+          setFocusMotion({ key: focusKey, record });
+        }
+      })
+      .catch(() => { /* Bulk playback may still provide this trial. */ });
+    return () => controller.abort();
+  }, [focusKey, batchId, pinnedRun, comparisonTrialId, bulkHasFocus]);
+  const trajectories = useMemo(() => {
+    if (!focusKey || focusMotion?.key !== focusKey || !comparisonTrialId || bulkHasFocus) return bulkTrajectories;
+    return { ...bulkTrajectories, ITRI: { ...bulkTrajectories?.ITRI, [comparisonTrialId]: focusMotion.record } };
+  }, [focusKey, focusMotion, comparisonTrialId, bulkHasFocus, bulkTrajectories]);
 
   const timelineMaxSec = useMemo(() => {
     let max = 0;
@@ -576,12 +660,94 @@ const Replayer = () => {
     return max;
   }, [trajectories]);
 
+  const timelineOptions = useMemo(() => {
+    const selected = selectedTrialIds.value.map(String);
+    const options: { trialId: string; medoid: boolean; title: string; clusterLabel: string; color: string; events: { t: number; text: string }[] }[] = [];
+    const seen = new Set<string>();
+    const clusterOf = (trialId: string) => {
+      const rows = clusteringResult?.ITRI?.data;
+      const label = rows?.[trialId]?.label ?? rows?.[Number(trialId)]?.label;
+      if (label != null && String(label) !== "") return String(label);
+      for (const [name, id] of Object.entries(clusterAnalysisByEgo?.ITRI?.medoids ?? {})) {
+        if (String(id) === trialId) return name;
+      }
+      return "";
+    };
+    for (const [, ctx] of Object.entries(clusterAnalysisByEgo ?? {})) {
+      for (const [label, trialId] of Object.entries(ctx?.medoids ?? {})) {
+        const id = String(trialId);
+        if (!selected.includes(id) || seen.has(id)) continue;
+        const yamlEvents = trialTimelines[id];
+        const summary = ctx?.interpretations?.[label]?.ego_perspective_summary;
+        const events = yamlEvents?.length
+          ? yamlEvents.map(({ time_s, label: text }) => ({ t: time_s, text }))
+          : getTimedEvents(summary).map((event) => ({ t: event.t, text: event.text }));
+        if (!events.length) continue;
+        seen.add(id);
+        const name = ctx?.interpretations?.[label]?.cluster_label;
+        options.push({
+          trialId: id, medoid: true, clusterLabel: label,
+          title: name ? `Cluster ${label}: ${name}` : `Trial ${id}`,
+          color: clusterInfo?.ITRI?.[label]?.color ?? theme.palette.primary.main, events,
+        });
+      }
+    }
+    for (const id of selected) {
+      if (seen.has(id)) continue;
+      const events = (trialTimelines[id] ?? []).map(({ time_s, label }) => ({ t: time_s, text: label }));
+      if (!events.length) continue;
+      const clusterLabel = clusterOf(id);
+      options.push({
+        trialId: id, medoid: false, clusterLabel, title: `Trial ${id}`,
+        color: clusterInfo?.ITRI?.[clusterLabel]?.color ?? theme.palette.primary.main, events,
+      });
+    }
+    return options.sort((a, b) => a.clusterLabel.localeCompare(b.clusterLabel, undefined, { numeric: true })
+      || Number(b.medoid) - Number(a.medoid) || a.trialId.localeCompare(b.trialId, undefined, { numeric: true }));
+  }, [clusterAnalysisByEgo, clusterInfo, clusteringResult, selectedTrialIds, theme.palette.primary.main, trialTimelines]);
+  const timelineOptionKey = timelineOptions.map((option) => `${option.clusterLabel}:${option.trialId}`).join("|");
+  useEffect(() => {
+    setTimelineEnabled((current) => {
+      const present = new Set(timelineOptions.map((option) => option.trialId));
+      const next: Record<string, boolean> = {};
+      for (const [id, on] of Object.entries(current)) if (present.has(id)) next[id] = on;
+      const groups = new Map<string, typeof timelineOptions>();
+      for (const option of timelineOptions) {
+        const list = groups.get(option.clusterLabel) ?? [];
+        list.push(option);
+        groups.set(option.clusterLabel, list);
+      }
+      for (const options of groups.values()) {
+        if (options.some((option) => option.trialId in next)) continue;
+        const pick = options.find((option) => option.medoid) ?? options[0];
+        for (const option of options) next[option.trialId] = option.trialId === pick.trialId;
+      }
+      return next;
+    });
+  }, [timelineOptionKey, timelineOptions]);
+  const enabledTimelines = useMemo(() => {
+    const groups = new Map<string, typeof timelineOptions>();
+    for (const option of timelineOptions) {
+      const list = groups.get(option.clusterLabel) ?? [];
+      list.push(option);
+      groups.set(option.clusterLabel, list);
+    }
+    const chosen: typeof timelineOptions = [];
+    for (const options of groups.values()) {
+      if (!options.some((option) => option.trialId in timelineEnabled)) {
+        const pick = options.find((option) => option.medoid) ?? options[0];
+        if (pick) chosen.push(pick);
+      } else chosen.push(...options.filter((option) => timelineEnabled[option.trialId]));
+    }
+    return chosen;
+  }, [timelineOptions, timelineEnabled]);
+
   const timelineMarkers = useMemo(() => {
     if (timeOrS !== "time" || timelineMaxSec <= 0) return [];
 
     const markers: {
       key: string;
-      kind: "medoid" | "parameter-space";
+      kind: "medoid" | "parameter-space" | "selected-trial";
       egoName: string;
       clusterLabel: string;
       title: string;
@@ -590,7 +756,35 @@ const Replayer = () => {
       text: string;
       color: string;
       shape: "circle" | "diamond";
+      lane: number;
+      laneSpan: number;
     }[] = [];
+    if (enabledTimelines.length) {
+      const span = new Map<string, number>();
+      for (const option of enabledTimelines) span.set(option.clusterLabel, (span.get(option.clusterLabel) ?? 0) + 1);
+      const used = new Map<string, number>();
+      for (const option of enabledTimelines) {
+        const lane = used.get(option.clusterLabel) ?? 0;
+        used.set(option.clusterLabel, lane + 1);
+        const byTime = new Map<string, typeof markers[number]>();
+        for (const event of option.events) {
+          if (event.t < 0 || event.t > timelineMaxSec) continue;
+          const key = event.t.toFixed(2);
+          const previous = byTime.get(key);
+          if (previous) previous.text += ` · ${event.text}`;
+          else byTime.set(key, {
+            key: `trial:${option.trialId}:${key}`, kind: "selected-trial", egoName: "ITRI",
+            clusterLabel: option.clusterLabel,
+            title: `${option.clusterLabel ? `C${option.clusterLabel} · ` : ""}Trial ${option.trialId}${option.medoid ? " · medoid" : ""}`,
+            legendLabel: option.clusterLabel ? `C${option.clusterLabel}` : option.trialId,
+            t: event.t, text: event.text, color: option.color, shape: "circle",
+            lane, laneSpan: span.get(option.clusterLabel) ?? 1,
+          });
+        }
+        markers.push(...byTime.values());
+      }
+      return markers;
+    }
     const selected = new Set(selectedTrialIds.value.map(String));
     const selectedRoles = highlightRolesByTrialId;
     const addedPairFolders = new Set<string>();
@@ -609,7 +803,8 @@ const Replayer = () => {
           theme.palette.primary.main;
 
         getTimedEvents(summary).forEach((event, index) => {
-          if (event.t < 0 || event.t > timelineMaxSec) return;
+          // A medoid timestamp may be rounded to two decimals in its report.
+          if (event.t < 0 || event.t > timelineMaxSec + 0.005001) return;
           markers.push({
             key: `${egoName}:${clusterLabel}:${trialId}:${event.t}:${index}`,
             kind: "medoid",
@@ -621,6 +816,8 @@ const Replayer = () => {
             text: event.text,
             color,
             shape: "circle",
+            lane: 0,
+            laneSpan: 1,
           });
         });
       }
@@ -667,6 +864,8 @@ const Replayer = () => {
             text: event.text,
             color,
             shape: "diamond",
+            lane: 0,
+            laneSpan: 1,
           });
         });
       }
@@ -681,7 +880,8 @@ const Replayer = () => {
             t > timelineMaxSec || eventTimes.has(t.toFixed(2))) continue;
         eventTimes.add(t.toFixed(2));
         markers.push({ key: `evidence:${t}`, kind: "medoid", egoName: "", clusterLabel: "",
-          title: "", legendLabel: "", t, text: "", color: theme.palette.primary.main, shape: "circle" });
+          title: "", legendLabel: "", t, text: "", color: theme.palette.primary.main, shape: "circle",
+          lane: 0, laneSpan: 1 });
       }
     }
     return markers.sort(
@@ -699,7 +899,12 @@ const Replayer = () => {
     timeOrS,
     timelineMaxSec,
     annotationsByPanel,
+    enabledTimelines,
   ]);
+  const activeTimeline = enabledTimelines.find((option) => option.trialId === comparisonTrialId) ?? enabledTimelines[0] ?? null;
+  const pausedTrialEvent = clipTimePaused && timelineMarkers.find((marker) =>
+    (marker.kind === "selected-trial" || marker.kind === "medoid") && marker.text &&
+    Math.abs(Math.min(marker.t, timelineMaxSec) - displayTimeSec) < 0.05);
 
   const egoKinematicsFor = useCallback(
     (egoName: string, medoidId: string | undefined) => {
@@ -825,15 +1030,18 @@ const Replayer = () => {
         }
         const ratio = allowed.size > 0 ? Object.keys(kept).length / allowed.size : 0;
         const matched = Object.keys(kept).length;
-        coverage.push(`${egoName}: motion available for ${matched}/${allowed.size} analysis trials.`);
+        const limitedPinnedArchive = egoName === "ITRI" && pinnedMotion && ratio < 0.2;
+        coverage.push(limitedPinnedArchive
+          ? `${egoName}: archive covers ${matched}/${allowed.size} analysis trials. Select one trial to verify its replay.`
+          : `${egoName}: motion available for ${matched}/${allowed.size} analysis trials.`);
         updated[egoName] = ratio >= 0.2 ? kept : {};
-        if (ratio < 0.2) {
+        if (ratio < 0.2 && !limitedPinnedArchive) {
           const message =
             `${egoName}: motion zip matches ${matched}/${allowed.size} analysis trials. ` +
             "Not drawing — those ids are a different set.";
           console.warn(`[Replayer] ${message}`);
           toast.error(message);
-        } else if (matched < allowed.size) {
+        } else if (!limitedPinnedArchive && matched < allowed.size) {
           toast.warn(
             `${egoName}: motion loaded for ${matched}/${allowed.size} trials. The rest have no path in this zip.`,
           );
@@ -857,7 +1065,7 @@ const Replayer = () => {
 
     fetchAndUnzip();
     return () => request.abort();
-  }, [batchId, trajectoryAnalysis]);
+  }, [batchId, trajectoryAnalysis, pinnedMotion]);
 
   // ---------------------------------------------------------------------------
   // Analysis-stage clip from esmini CSV + clip_conditions.yaml
@@ -1272,38 +1480,6 @@ const Replayer = () => {
     [clusterCounter, selectedClusterLabelsByEgo],
   );
 
-  // Identity of the currently visible cluster-window set. Used to resize
-  // existing Pixi apps after CSS show/hide — NOT to destroy/recreate them
-  // (that was the main source of highlight/medoid choppiness).
-  const visibleClusterKey = useMemo(() => {
-    if (selectedClusterLabelsByEgo == null) return "all";
-    return Object.entries(selectedClusterLabelsByEgo)
-      .map(([ego, set]) => `${ego}:${[...set].sort().join(",")}`)
-      .sort()
-      .join("|");
-  }, [selectedClusterLabelsByEgo]);
-
-  // After highlight toggles hide/show panes via display:none, resize the
-  // remaining WebGL canvases to the new layout without a full rebuild.
-  useEffect(() => {
-    if (viewers == null) return;
-    const handle = requestAnimationFrame(() => {
-      for (const egoName of Object.keys(viewers)) {
-        for (const [label, viewer] of Object.entries(viewers[egoName] ?? {})) {
-          if (!isClusterWindowVisible(egoName, label)) continue;
-          const container = document.getElementById(
-            `replayer-${egoName}-cluster${label}-canvas-container`,
-          );
-          if (container == null || !viewer.app.renderer || viewer.viewport.destroyed) continue;
-          const { width, height } = container.getBoundingClientRect();
-          if (width <= 0 || height <= 0) continue;
-          viewer.app.renderer.resize(width, height);
-          viewer.viewport?.resize(width, height);
-        }
-      }
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [visibleClusterKey, viewers, isClusterWindowVisible]);
   const canvasLayoutKey = trajectoryAnalysis == null ? "main" :
     Object.entries(clusterInfo ?? {}).map(([ego, labels]) =>
       `${ego}:${Object.keys(labels ?? {}).sort().join(",")}`).sort().join("|");
@@ -1311,7 +1487,26 @@ const Replayer = () => {
   useEffect(() => {
     let cancelled = false;
     const apps: Application[] = [];
+    const paneObservers: ResizeObserver[] = [];
     const preventPageScroll = (event: WheelEvent) => event.preventDefault();
+
+    // Fullscreen, panel content, and split-view changes can resize a pane
+    // without a window resize. Keep Pixi and the viewport on the same dimensions.
+    const observePane = (container: HTMLElement, app: Application, viewport: Viewport) => {
+      const observer = new ResizeObserver(() => {
+        if (cancelled || viewport.destroyed) return;
+        const { clientWidth: width, clientHeight: height } = container;
+        if (width === 0 || height === 0 ||
+          (app.screen.width === width && app.screen.height === height)) return;
+        const { x, y } = viewport.center;
+        app.renderer.resize(width, height);
+        viewport.resize(width, height);
+        viewport.moveCenter(x, y);
+        app.render();
+      });
+      observer.observe(container);
+      paneObservers.push(observer);
+    };
 
     const initApp = async () => {
       console.log("INIT APP");
@@ -1376,7 +1571,6 @@ const Replayer = () => {
               width,
               height,
               backgroundColor: "white",
-              resizeTo: container,
               antialias: true,
               autoDensity: true,
             });
@@ -1395,8 +1589,8 @@ const Replayer = () => {
             sceneNode.addChild(map);
 
             const viewport = new Viewport({
-              screenWidth: app.canvas.width,
-              screenHeight: app.canvas.height,
+              screenWidth: app.screen.width,
+              screenHeight: app.screen.height,
               worldWidth: bounds.width,
               worldHeight: bounds.height,
               events: app.renderer.events,
@@ -1406,6 +1600,7 @@ const Replayer = () => {
             viewport.drag().pinch().wheel();
             app.stage.addChild(viewport);
             viewport.addChild(sceneNode);
+            observePane(container, app, viewport);
 
             newViewers[egoName][label] = {
               app,
@@ -1444,11 +1639,12 @@ const Replayer = () => {
         setViewers(newViewers);
       } else {
         console.log("MAIN INIT APP SELECT");
-        if (containerRef.current == null || canvasRef.current == null) {
+        const container = mainCanvasContainerRef.current;
+        if (container == null || canvasRef.current == null) {
           return;
         }
 
-        const { width, height } = containerRef.current.getBoundingClientRect();
+        const { width, height } = container.getBoundingClientRect();
 
         const app = new Application();
         await app.init({
@@ -1456,7 +1652,6 @@ const Replayer = () => {
           width,
           height,
           backgroundColor: "white",
-          resizeTo: containerRef.current,
           antialias: true,
           autoDensity: true,
         });
@@ -1475,8 +1670,8 @@ const Replayer = () => {
         sceneNode.addChild(map);
 
         const viewport = new Viewport({
-          screenWidth: app.canvas.width,
-          screenHeight: app.canvas.height,
+          screenWidth: app.screen.width,
+          screenHeight: app.screen.height,
           worldWidth: bounds.width,
           worldHeight: bounds.height,
           events: app.renderer.events,
@@ -1486,6 +1681,7 @@ const Replayer = () => {
         viewport.drag().pinch().wheel();
         app.stage.addChild(viewport);
         viewport.addChild(sceneNode);
+        observePane(container, app, viewport);
 
         setViewers({
           main: {
@@ -1503,6 +1699,7 @@ const Replayer = () => {
 
     return () => {
       cancelled = true;
+      for (const observer of paneObservers) observer.disconnect();
       for (const app of apps) {
         app.canvas.removeEventListener("wheel", preventPageScroll);
         app.destroy(false, { children: true });
@@ -2045,7 +2242,9 @@ const Replayer = () => {
         const viewer = viewers?.[egoName]?.[viewerName];
         if (!layer || layer.destroyed || !viewer) continue;
         const { app, viewport, sceneNode } = viewer;
-        const document = annotationsByPanel[`${egoName}:${viewerName}`];
+        const chosen = activeTimeline ? annotationsByTrial[activeTimeline.trialId] : undefined;
+        const fallback = Object.values(annotationsByTrial).find((item) => pane.agentsData[String(item.trial_id)]);
+        const document = chosen && pane.agentsData[String(chosen.trial_id)] ? chosen : fallback;
         const trial = document && pane.agentsData[String(document.trial_id)];
         const records = document?.annotations ?? [];
         let previousTransform = "";
@@ -2150,7 +2349,7 @@ const Replayer = () => {
       }
     }
     return () => cleanup.forEach((remove) => remove());
-  }, [annotationsByPanel, batchId, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
+  }, [annotationsByTrial, activeTimeline, batchId, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
 
   // Recenter on the focus ego when the right-click trace target changes (paused).
   useEffect(() => {
@@ -2341,16 +2540,13 @@ const Replayer = () => {
               >
                 {/* Canvas fills the entire cluster window. */}
                 <Stack
-                  sx={{
-                    flex: 1,
-                    position: "relative",
-                    minWidth: 0,
-                    width: "100%",
-                  }}
+                  sx={{ position: "absolute", inset: 0 }}
                   alignItems="center"
                   justifyContent="center"
                 >
+                  {/* Recreate the canvas when the layout effect replaces its Pixi renderer. */}
                   <canvas
+                    key={`${canvasLayoutKey}:${timeOrS}`}
                     style={{
                       display: "block",
                       minHeight: 0,
@@ -2482,9 +2678,9 @@ const Replayer = () => {
     });
   } else {
     canvases = (
-      <Stack sx={{ width: "100%", height: "100%", position: "relative" }}>
-        <Box sx={{ flex: 1, minWidth: 0, width: "100%", position: "relative" }}>
-          <canvas id="replayer-main-main-canvas" ref={canvasRef}></canvas>
+      <Stack sx={{ width: "100%", flex: 1, minHeight: 0, position: "relative" }}>
+        <Box ref={mainCanvasContainerRef} sx={{ position: "absolute", inset: 0, overflow: "hidden" }}>
+          <canvas key={`${canvasLayoutKey}:${timeOrS}`} id="replayer-main-main-canvas" ref={canvasRef} style={{ display: "block" }} />
         </Box>
         {showClusterSummary && firstActiveCaption && timeOrS === "time" && (
           <>
@@ -2546,12 +2742,23 @@ const Replayer = () => {
     );
   }
 
-  const conditionalDocument = selectedTrialIds.value.length === 1 ? Object.values(annotationsByPanel).find((doc) =>
-    selectedTrialIds.value.some((id) => String(id) === String(doc.trial_id)) && (doc.conditional?.length ?? 0) > 0,
-  ) : undefined;
-  const conditionalChoices = conditionalDocument?.conditional ?? [];
-  const conditionalSelected = conditionalChoices.find((item) => item.document.profile.profile_id === conditionalProfile) ?? conditionalChoices[0];
-
+  const matchingTrajectories = comparisonTrialId
+    ? Object.entries(trajectories ?? {}).flatMap(([ego, bucket]) => {
+        const trajectory = bucket[comparisonTrialId];
+        // Older motion archives put the trial ID on the dictionary key only.
+        return trajectory && (trajectory.trialId == null || String(trajectory.trialId) === comparisonTrialId)
+          ? [{ ego, trajectory }] : [];
+      })
+    : [];
+  const comparisonTrajectory = matchingTrajectories.length === 1 ? matchingTrajectories[0] : null;
+  const indexedCases = Object.entries(clusterAnalysisByEgo ?? {}).filter(([, context]) =>
+    Object.values(context?.medoids ?? {}).some((trial) => String(trial) === comparisonTrialId));
+  const savedEgos = Object.entries(trajectoryAnalysis ?? {}).filter(([, analysis]) =>
+    comparisonTrialId && Object.hasOwn(analysis?.trials ?? {}, comparisonTrialId));
+  const assessmentEgo = comparisonTrajectory?.ego ??
+    (indexedCases.length === 1 ? indexedCases[0][0] : savedEgos.length === 1 ? savedEgos[0][0] : undefined);
+  const assessmentRun = assessmentEgo ? clusterAnalysisByEgo?.[assessmentEgo]?.folder : undefined;
+  const hasVerifiedAssessmentArchive = pinnedMotion && assessmentEgo === "ITRI";
   return (
     <Stack
       component="div"
@@ -2578,40 +2785,43 @@ const Replayer = () => {
         dispatch(interactionSlice.actions.record(panelName + ".mouse_leave"));
       }}
     >
-      {canvases}
+      <Box sx={{ display: "flex", flex: 1, minHeight: 0, flexDirection: "row" }}>
+        <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>{canvases}</Stack>
+        {showConditional && <Stack component="aside" aria-label="Liability attribution" spacing={1.5}
+          sx={{ p: 2, overflow: "hidden", flexShrink: 0, minHeight: 0, width: attributionWidth,
+            boxSizing: "border-box", borderLeft: 1, borderColor: "divider",
+            backgroundColor: "background.paper" }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: "#555555", flexShrink: 0 }}>Liability attribution</Typography>
+          {comparisonTrialId && batchId && matchingTrajectories.length <= 1 &&
+            (comparisonTrajectory || (hasVerifiedAssessmentArchive && assessmentRun))
+            ? <TrialAssessment key={`${batchId}:${assessmentEgo}:${assessmentRun}:${comparisonTrialId}`}
+                trial={comparisonTrialId} batch={String(batchId)} ego={assessmentEgo} run={assessmentRun}
+                trajectory={hasVerifiedAssessmentArchive ? undefined : comparisonTrajectory?.trajectory}
+                archivedMotion={hasVerifiedAssessmentArchive}
+                onTimeline={receiveTrialTimeline}
+                jumpHint={timeOrS !== "time" ? "Switch Replayer to Time to jump to an event."
+                  : durationMode !== "full" ? "Switch to the full replay to jump to an event."
+                    : !comparisonTrajectory ? "Replay jumps are available once this trial’s motion loads." : undefined}
+                seek={timeOrS === "time" && durationMode === "full" && timelineMaxSec > 0 && comparisonTrajectory
+                  ? (time) => {
+                      if (time >= 0 && time <= timelineMaxSec) seekTo(time);
+                    } : undefined} />
+            : <Typography variant="body2">
+                {!comparisonTrialId ? "Select one trial in Parameter Space or Clustering." : motionLoading
+                  ? "Waiting for the selected trial’s motion." : matchingTrajectories.length > 1
+                    ? "The selection matches multiple motion sources." : "Replay motion is unavailable for this trial."}
+              </Typography>}
+        </Stack>}
+      </Box>
       {motionLoading && (
         <Typography role="status" variant="caption" color="text.secondary" sx={{ display: "block", px: 1 }}>
-          Loading motion data; playback will be available when loading finishes.
+          {comparisonTrajectory ? "Loading the remaining motion data." : "Loading motion data."}
         </Typography>
       )}
       {motionCoverage.length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 1 }}>
           {motionCoverage.join(" ")}
         </Typography>
-      )}
-      {showConditional && conditionalSelected && (
-        <Box sx={{ px: 1, py: 0.5, bgcolor: "#fff8e8", border: "1px solid #c5a767", flexShrink: 0 }}>
-          <Typography variant="caption" component="div"><b>Conditional analysis · assumed profile</b> · Trial {conditionalDocument?.trial_id}</Typography>
-          <label>Profile {" "}<select aria-label="Conditional analysis profile" value={conditionalSelected.document.profile.profile_id}
-            onChange={(event) => setConditionalProfile(event.target.value)}>
-            {conditionalChoices.map((item) => <option key={item.document.profile.profile_id} value={item.document.profile.profile_id}>{item.document.profile.profile_id}</option>)}
-          </select></label>
-          <Typography variant="caption" component="div">Assumptions: FOV {conditionalSelected.document.profile.visibility.horizontal_fov_deg.value}° · range {conditionalSelected.document.profile.visibility.far_range_m.value} m · delay {conditionalSelected.document.profile.response_delay_s.value} s · Ego {conditionalSelected.document.profile.vehicle_dimensions_m.ego.length} × {conditionalSelected.document.profile.vehicle_dimensions_m.ego.width} m · target {conditionalSelected.document.profile.vehicle_dimensions_m.target.length} × {conditionalSelected.document.profile.vehicle_dimensions_m.target.width} m.</Typography>
-          <Typography variant="caption" component="div">
-            FOV/range candidate: {conditionalSelected.document.fov_range_opportunity?.time_s ?? "unavailable"} s
-            {conditionalSelected.document.fov_range_opportunity?.left_censored ? " (already in range in first recorded frame)" : ""}
-            {" · "}assumed response: {conditionalSelected.document.assumed_response_s ?? "unavailable"} s
-            {" · "}actual detection and occlusion: unavailable.
-          </Typography>
-          <Typography variant="caption" component="div">
-            {conditionalSelected.document.scenarios?.map((scenario) => `${scenario.id} (${scenario.deceleration_mps2} m/s²): ${scenario.sampled_overlap ? "sampled overlap" : "no sampled overlap"}`).join(" · ") || "Conditional result unavailable"}
-          </Typography>
-          <Typography variant="caption" component="div">Sampled fixed-heading model; actor reference points are assumed to be box centers and the target follows its archived trajectory. Not a legal or actual-detection conclusion. <a href={`${conditionalDocument?.evidenceUrl}&kind=conditional`} target="_blank" rel="noreferrer">Inputs and source hashes</a></Typography>
-          {conditionalSelected.document.fov_range_opportunity && timeOrS === "time" && timelineMaxSec > 0 &&
-            <Button size="small" onClick={() => seekTo(conditionalSelected.document.fov_range_opportunity!.time_s)}>Go to assumed-range candidate</Button>}
-          {typeof conditionalSelected.document.assumed_response_s === "number" && timeOrS === "time" && timelineMaxSec > 0 &&
-            <Button size="small" onClick={() => seekTo(conditionalSelected.document.assumed_response_s!)}>Go to assumed response</Button>}
-        </Box>
       )}
       <Menu open={askMenu !== null} onClose={() => setAskMenu(null)} anchorReference="anchorPosition"
         anchorPosition={askMenu ?? undefined}>
@@ -2625,7 +2835,7 @@ const Replayer = () => {
 
       <Stack direction="row" gap={1} sx={{ px: 1, flexShrink: 0 }}>
         {timeOrS === "time" && (
-          <Button size="small" disabled={motionLoading && clipTimePaused} startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
+          <Button size="small" disabled={motionLoading && clipTimePaused && !comparisonTrajectory} startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
             onClick={() => dispatch(batchSlice.actions.setClipPaused(!store.getState().batch.clipPaused))}>
             {clipTimePaused ? "Play" : "Pause"}
           </Button>
@@ -2637,8 +2847,11 @@ const Replayer = () => {
         }}>Ask about this moment</Button>
         <ToggleButton size="small" value="actor-cards" selected={showActorCards}
           onChange={() => setShowActorCards((visible) => !visible)}>Vehicle cards</ToggleButton>
-        {conditionalSelected && <ToggleButton size="small" value="conditional-analysis" selected={showConditional}
-          onChange={() => setShowConditional((visible) => !visible)}>Conditional analysis</ToggleButton>}
+        <ToggleButton size="small" value="conditional-analysis" selected={showConditional}
+          onChange={() => {
+            dispatch(batchSlice.actions.setClipPaused(true));
+            setShowConditional((visible) => !visible);
+          }}>Liability attribution</ToggleButton>
         {showActorCards && <ToggleButtonGroup size="small" exclusive value={actorCardSide}
           aria-label="Vehicle card placement" onChange={(_, side) => { if (side) setActorCardSide(side); }}>
           <ToggleButton value="auto">Auto</ToggleButton>
@@ -2648,7 +2861,6 @@ const Replayer = () => {
         <ToggleButton size="small" value="cluster-summary" selected={showClusterSummary}
           onChange={() => setShowClusterSummary((visible) => !visible)}>Cluster summary</ToggleButton>
       </Stack>
-
       <Stack
         sx={{
           width: "100%",
@@ -2669,6 +2881,34 @@ const Replayer = () => {
               durationMode == "full" || showFullTimeline ? "none" : "inherit",
           }}
         />
+        {timelineOptions.length > 0 && <Stack direction="row" alignItems="center" gap={1} sx={{ px: 1, pt: 0.5, flexWrap: "wrap" }}>
+          {enabledTimelines.map((option) => <Stack key={option.trialId} direction="row" alignItems="center" gap={0.5}>
+            <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: option.color, boxShadow: "0 0 0 1px rgba(0,0,0,0.35)" }} />
+            <Typography variant="caption">{option.clusterLabel ? `C${option.clusterLabel} · ` : ""}Trial {option.trialId}{option.medoid ? " (medoid)" : ""}</Typography>
+          </Stack>)}
+          <Button size="small" endIcon={<ArrowDropDown />}
+            aria-haspopup="menu" aria-expanded={Boolean(timelineMenu)} onClick={(event) => setTimelineMenu(event.currentTarget)}>
+            Timelines
+          </Button>
+        </Stack>}
+        <Menu anchorEl={timelineMenu} open={Boolean(timelineMenu)} onClose={() => setTimelineMenu(null)}>
+          {timelineOptions.map((option, index) => {
+            const showCluster = index === 0 || timelineOptions[index - 1].clusterLabel !== option.clusterLabel;
+            return [
+              showCluster ? <ListSubheader key={`cluster-${option.clusterLabel || "trial"}`} sx={{ lineHeight: "32px" }}>
+                {option.clusterLabel ? `Cluster ${option.clusterLabel}` : "Trial"}
+              </ListSubheader> : null,
+              <MenuItem key={option.trialId} onClick={() => setTimelineEnabled((current) => ({
+                ...current, [option.trialId]: !current[option.trialId],
+              }))}>
+                <Checkbox size="small" checked={!!timelineEnabled[option.trialId]} tabIndex={-1}
+                  sx={{ p: 0.5, mr: 1, pointerEvents: "none" }} />
+                <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: option.color, mr: 1 }} />
+                Trial {option.trialId}{option.medoid ? " · medoid" : ""}
+              </MenuItem>,
+            ];
+          })}
+        </Menu>
         <Box sx={{ position: "relative", width: "99%", minHeight: 28 }}>
           <Slider
             aria-label={timeOrS === "time" ? "Replay time" : "Replay distance"}
@@ -2701,14 +2941,14 @@ const Replayer = () => {
               {timelineMarkers.map((marker) => (
                 <Tooltip
                   key={marker.key}
-                  title={`${marker.t.toFixed(2)} s`}
+                  title={marker.kind === "selected-trial" ? `${marker.title} · ${marker.t.toFixed(2)} s · ${marker.text}` : `${marker.t.toFixed(2)} s`}
                   placement="top"
                 >
                   <Box
                     component="button"
                     type="button"
-                    aria-label={`Jump to ${marker.t.toFixed(2)} seconds`}
-                    onClick={() => seekTo(marker.t)}
+                    aria-label={`Jump to ${marker.t.toFixed(2)} seconds${marker.kind === "selected-trial" ? `: ${marker.text}` : ""}`}
+                    onClick={() => seekTo(Math.min(marker.t, timelineMaxSec))}
                     sx={{
                       position: "absolute",
                       left: `${Math.min(
@@ -2726,14 +2966,14 @@ const Replayer = () => {
                       cursor: "pointer",
                       pointerEvents: "auto",
                       "&:hover": {
-                        transform: `translate(-50%, -50%) ${
+                        transform: `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px)) ${
                           marker.shape === "diamond" ? "rotate(45deg) " : ""
                         }scale(1.35)`,
                       },
                       transform:
                         marker.shape === "diamond"
-                          ? "translate(-50%, -50%) rotate(45deg)"
-                          : "translate(-50%, -50%)",
+                          ? `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px)) rotate(45deg)`
+                          : `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px))`,
                     }}
                   />
                 </Tooltip>
@@ -2741,6 +2981,9 @@ const Replayer = () => {
             </Box>
           )}
         </Box>
+        {pausedTrialEvent && <Typography variant="caption" sx={{ px: 1 }}>
+          {pausedTrialEvent.title} · {pausedTrialEvent.t.toFixed(2)} s · {pausedTrialEvent.text}
+        </Typography>}
         <Stack direction="row" alignItems="center" sx={{ width: "100%", pr: 1 }}>
           {timeOrS === "time" ? (
             <>

@@ -231,7 +231,7 @@ def neighbor_behavior_from_comparison(rows: List[Dict[str, Any]]) -> str:
 
 
 def medoid_trial_path(results_dir: Path, cluster_id: Any) -> Optional[Path]:
-    """Path to ``clusterN/output/medoid_trial.yaml`` if it exists."""
+    """Path to the medoid’s single-trial analysis YAML if it exists."""
     cdir = Path(results_dir) / f"cluster{int(cluster_id)}"
     path = _cp().resolve_path(cdir, "medoid_trial.yaml", must_exist=True)
     return path if path is not None and path.is_file() else None
@@ -452,7 +452,7 @@ def _write_yaml_doc(path: Path, raw: Optional[str], parsed: Optional[Dict], meta
     if llm_meta:
         final["llm_meta"] = llm_meta
 
-    if path.name == "medoid_trial.yaml":
+    if path.name == "medoid_trial.yaml" or _cp().MEDOID_ANALYSIS_FILENAME.fullmatch(path.name):
         final = ensure_named_vehicle_agent_interaction(
             final, final.get("conflict_metrics") if isinstance(final.get("conflict_metrics"), dict) else None
         )
@@ -649,6 +649,60 @@ def _outcome_from_pack_and_flags(
     return "safe"
 
 
+DEFAULT_TRIAL_BEV_FRAMES = 6
+
+
+def prepare_single_trial_pack(
+    trial_dir: Path,
+    trial_id: str,
+    *,
+    clip_start: Optional[float],
+    max_llm_snapshots: Optional[int] = None,
+    selected_images: Optional[List[str]] = None,
+    medoid_label: Optional[int] = None,
+    replay_evidence: str = "",
+) -> Tuple[str, List[str]]:
+    """Prepare one verified pack's prompt and frames without running other products."""
+    if medoid_label is None:
+        context_filename = f"context_trial{trial_id}.md"
+        context_file = trial_dir / "processed" / context_filename
+        context = context_file.read_text(encoding="utf-8") if context_file.is_file() else ""
+        trial_task = f"Analyze ONE selected trial. Refer to it as Trial {trial_id}."
+    else:
+        context_filename = "context_medoid.md"
+        context = action_log_from_description(trial_dir)
+        trial_task = f"Analyze ONE representative trial from cluster [{medoid_label}]. Refer to it as [c{medoid_label}]."
+    prompt = _with_common_sense(_safe_replace(
+        _load_template("single_trial_analysis_prompt.txt"), trial_task=trial_task, context_filename=context_filename,
+        trial_context=context or "(no description)",
+    ))
+    # Conditional evidence uses the source trajectory clock.
+    conditional = load_conditional_medoid(trial_dir, trial_id) if clip_start == 0 else None
+    if conditional:
+        prompt += (
+            "\n\nOPTIONAL CONDITIONAL EVIDENCE (all profiles are assumed; "
+            "not actual detection, intent, legal liability or unconditional avoidability). "
+            "If mentioned, state the profile and limitations and never turn its "
+            "hypothetical times or sampled outcomes into recorded facts. "
+            "Do not compute or invent any values.\n" +
+            json.dumps(conditional, ensure_ascii=False, sort_keys=True)
+        )
+    if replay_evidence:
+        prompt += "\n\n<Verified replay evidence>\n" + replay_evidence + "\n</Verified replay evidence>"
+    frame_limit = DEFAULT_TRIAL_BEV_FRAMES if max_llm_snapshots is None else max_llm_snapshots
+    if selected_images or frame_limit == 0:
+        frame_limit = None
+    frames = collect_bev_snapshot_paths(trial_dir, max_llm_snapshots=frame_limit)
+    return prompt, _apply_bev_selection(frames, selected_images)
+
+
+def interpret_single_trial(interpreter, prompt: str, frames: List[str], rule_images: Optional[List[str]] = None):
+    return interpreter.complete_yaml_prompt(
+        prompt, system_prompt=_system_prompt(), bev_snapshot_paths=frames, section_title="Trial BEV",
+        source_image_paths=rule_images, allow_extraction_pass=rule_images is None,
+    )
+
+
 def run_split_analysis(
     results_dir: Path,
     *,
@@ -711,7 +765,6 @@ def run_split_analysis(
 
     outputs: Dict[str, Any] = {"clusters": {}, "parameter_space_pairs": []}
 
-    medoid_tpl = _load_template("medoid_trial_prompt.txt")
     summary_tpl = _load_template("cluster_summary_prompt.txt")
     pair_tpl = _load_template("parameter_space_pair_prompt.txt")
 
@@ -806,34 +859,15 @@ def run_split_analysis(
                     "CSV missing or clip_conditions miss, Payload observations "
                     "empty). Medoid YAML times stay on the pack trajectory clock."
                 )
-            ctx = action_log_from_description(cluster_dir)
-            prompt = _with_common_sense(
-                _safe_replace(
-                    medoid_tpl,
-                    trial_context=ctx or "(no description)",
-                )
-            )
-            # Conditional evidence uses the source trajectory clock. Do not mix
-            # it with a differently rebased or unknown medoid timeline.
-            conditional = load_conditional_medoid(cluster_dir, medoid_tid) if clip_start == 0 else None
-            if conditional:
-                prompt += (
-                    "\n\nOPTIONAL CONDITIONAL EVIDENCE (all profiles are assumed; "
-                    "not actual detection, intent, legal liability or unconditional avoidability). "
-                    "If mentioned, state the profile and limitations and never turn its "
-                    "hypothetical times or sampled outcomes into recorded facts. "
-                    "Do not compute or invent any values.\n" +
-                    json.dumps(conditional, ensure_ascii=False, sort_keys=True)
-                )
-            bev = collect_bev_snapshot_paths(
-                cluster_dir, max_llm_snapshots=max_llm_snapshots
-            )
             sel = None
             if images_by_cluster:
                 sel = images_by_cluster.get(str(cid)) or images_by_cluster.get(cid)  # type: ignore[arg-type]
-            bev = _apply_bev_selection(bev, sel)
+            prompt, bev = prepare_single_trial_pack(
+                cluster_dir, medoid_tid, clip_start=clip_start, medoid_label=cid,
+                max_llm_snapshots=max_llm_snapshots, selected_images=sel,
+            )
             print(f"  BEV snapshots sent: {len(bev)}")
-            out_path = _cp().write_path(cluster_dir, "medoid_trial.yaml")
+            out_path = _cp().write_path(cluster_dir, "medoid_trial.yaml", trial_id=medoid_tid or None)
             if dry_run or interpreter is None:
                 stub = {
                     "trial_id": medoid_tid,
@@ -853,12 +887,7 @@ def run_split_analysis(
                 _write_yaml_doc(out_path, None, stub, {"stub": True})
                 medoid_parsed = stub
             else:
-                raw, tokens, parsed = interpreter.complete_yaml_prompt(
-                    prompt,
-                    system_prompt=_system_prompt(),
-                    bev_snapshot_paths=bev,
-                    section_title="Medoid BEV",
-                )
+                raw, tokens, parsed = interpret_single_trial(interpreter, prompt, bev)
                 if parsed is None:
                     parsed = {
                         "trial_id": medoid_tid,
@@ -968,9 +997,9 @@ def run_split_analysis(
             if left_medoid_p is None or right_medoid_p is None:
                 missing = []
                 if left_medoid_p is None:
-                    missing.append(f"cluster{ca}/output/medoid_trial.yaml")
+                    missing.append(f"cluster{ca}/output/trial<ID>_medoid_analysis.yaml")
                 if right_medoid_p is None:
-                    missing.append(f"cluster{cb}/output/medoid_trial.yaml")
+                    missing.append(f"cluster{cb}/output/trial<ID>_medoid_analysis.yaml")
                 print(
                     f"  ⏭  {folder} skipped — run medoid first for both endpoints "
                     f"(missing: {', '.join(missing)})"
@@ -1235,7 +1264,7 @@ def run_split_analysis(
             if own_medoid_card is None:
                 print(
                     f"  ⏭  cluster_summary skipped — run medoid first "
-                    f"(missing cluster{cid}/output/medoid_trial.yaml)"
+                    f"(missing cluster{cid}/output/trial<ID>_medoid_analysis.yaml)"
                 )
                 continue
             missing_contrasts = missing_parameter_space_contrasts_for_cluster(results_dir, cid)

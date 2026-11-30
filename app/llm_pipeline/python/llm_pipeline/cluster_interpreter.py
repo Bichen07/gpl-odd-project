@@ -87,6 +87,7 @@ class ClusterInterpreter:
         api_key: Optional[str] = None,
         prompt_overrides: Optional[Dict[str, str]] = None,
         do_review: bool = True,
+        max_retries: Optional[int] = None,
     ):
         self.model = normalize_model_name(model)
         self.temperature = temperature
@@ -106,6 +107,7 @@ class ClusterInterpreter:
             self.model,
             api_key=api_key,
             temperature=temperature,
+            max_retries=max_retries,
         )
         # Reuse one event loop per interpreter — Gemini gRPC breaks if
         # asyncio.run() is called twice (Pass 1 then Pass 2).
@@ -593,6 +595,8 @@ Intersection geometry:
         system_prompt: Optional[str] = None,
         bev_snapshot_paths: Optional[List[str]] = None,
         section_title: str = "BEV Snapshots",
+        source_image_paths: Optional[List[str]] = None,
+        allow_extraction_pass: bool = True,
     ) -> tuple[Optional[str], Dict, Optional[Dict]]:
         """Single multimodal/text call → YAML string + tokens + parsed dict."""
         system = system_prompt or (
@@ -601,11 +605,15 @@ Intersection geometry:
         )
         bev_snapshot_paths = bev_snapshot_paths or []
         parts: List[Dict] = [{"type": "text", "text": user_prompt}]
-        if bev_snapshot_paths:
-            parts.append({"type": "text", "text": f"\n### {section_title}"})
-            for p in bev_snapshot_paths:
+        for title, images in ((section_title, bev_snapshot_paths), ("Original rule diagrams", source_image_paths)):
+            if not images:
+                continue
+            parts.append({"type": "text", "text": f"\n### {title}"})
+            for p in images:
                 img = self._encode_image(p)
                 if not img:
+                    if not allow_extraction_pass:
+                        return None, {}, None
                     continue
                 parts.append({"type": "text", "text": self._snapshot_label(p)})
                 mime = "image/png" if p.lower().endswith(".png") else "image/jpeg"
@@ -624,7 +632,7 @@ Intersection geometry:
             print(f"❌ ERROR: complete_yaml_prompt failed: {e}")
             return None, {}, None
         raw = self._extract_yaml_block(text)
-        if not (raw and (":" in raw)):
+        if allow_extraction_pass and not (raw and (":" in raw)):
             ext, ext_tok = self._run_yaml_extraction_pass(messages, text)
             for k, v in (ext_tok or {}).items():
                 tokens[k] = tokens.get(k, 0) + int(v or 0)

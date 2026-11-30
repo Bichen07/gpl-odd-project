@@ -1,3 +1,4 @@
+import { indexedMedoidAnnotations } from "../_lib/clusterPaths";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -19,9 +20,9 @@ export function readIndexedAnnotations(runDir: string, batchId: string, run: str
   if (matches.length !== 1) throw new Error("Unmatched medoid");
   const cluster = matches[0];
   if (!/^\d+$/.test(String(cluster.label))) throw new Error("Invalid cluster");
-  const relative = `cluster${cluster.label}/processed/action_annotations.yaml`;
-  if (cluster.action_annotations?.path !== relative) throw new Error("Missing evidence index");
-  const bytes = readEvidenceFile(root, path.join(root, relative));
+  const file = indexedMedoidAnnotations(root, String(cluster.label), trialId, cluster.action_annotations?.path);
+  const relative = path.relative(root, file);
+  const bytes = readEvidenceFile(root, file);
   const evidenceSha256 = createHash("sha256").update(bytes).digest("hex");
   if (evidenceSha256 !== cluster.action_annotations.sha256) {
     throw new Error("Evidence hash mismatch");

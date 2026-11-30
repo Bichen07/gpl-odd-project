@@ -34,6 +34,41 @@ export const REPLAYER_TRACE_STYLE = {
   innerR: 7,
 } as const;
 
+/** Square outline for trials in the batch collision store. */
+export const COLLISION_ASSESSED_STYLE = {
+  label: "Liability attribution",
+  color: "#6A1B9A",
+  half: 11,
+  title: "Outline trials whose Liability attribution report is saved for this batch. A collision flag alone is not included. The list stays the same for every clustering result.",
+} as const;
+
+/** Trial ids from the batch collision store. Clustering membership is not included. */
+export function collisionAssessedTrialIdSet(ids: readonly string[]): Set<string> {
+  const assessed = new Set<string>();
+  for (const id of ids) {
+    if (id != null && String(id) !== "") assessed.add(String(id));
+  }
+  return assessed;
+}
+
+/** Scatterplot opacity slot for points outside the clusters of the current selection. */
+export const OTHER_CLUSTER_OPACITY_INDEX = 3;
+export const OTHER_CLUSTER_OPACITY = 0.22;
+
+/** Cluster labels of the selected trials. Empty selection keeps every cluster at full color. */
+export function focusedClusterLabels(
+  data: Record<string, { label?: unknown }> | null | undefined,
+  selectedTrialIds: readonly string[],
+): Set<string> | null {
+  if (!data || selectedTrialIds.length === 0) return null;
+  const labels = new Set<string>();
+  for (const id of selectedTrialIds) {
+    const label = data[String(id)]?.label;
+    if (label != null && String(label) !== "") labels.add(String(label));
+  }
+  return labels.size > 0 ? labels : null;
+}
+
 export function trialsForRole(
   ctx: ClusterAnalysisContext | null | undefined,
   role: ClusterHighlightRole,

@@ -3,7 +3,7 @@ Write a CLUSTER behavior summary for the WHOLE cluster (not one medoid journey)
 AND describe how its trajectory differs from its parameter-space-matched neighbors.
 
 Primary inputs (required upstream):
-1. This cluster's `output/medoid_trial.yaml` — archetype behavior.
+1. This cluster's `output/trial<ID>_medoid_analysis.yaml` — archetype behavior.
 2. Parameter-space pair contrast files that touch this cluster (`parameter_space_pairs/c*-c*/output/contrast.yaml`)
    — boundary evidence under matched initial conditions.
 3. `processed/context_cluster.md` — the collision count only: collisions/trials (rate%).
@@ -15,6 +15,8 @@ Use plain nouns and no adjective (not late, proactive, smooth, hard). You do not
 No collision: name the outcome, for example `Pass`, `Yield`, `Stop`, `Slowdown`.
 
 Collision: read the `collision` line of the medoid card (impact_type, striking_vehicle, struck_vehicle). Name the impact type and the two vehicles, striking first, for example `CuttingIn Rear-end Ego`. If the card has no `collision` line, name the impact from the timeline and say so in `caption`.
+
+When a medoid-only contact configuration or evidence gap is supplied, use it to qualify the collision description. If the contact configuration or roles are unresolved, describe the observed contact without assigning a striking role. An individual medoid's liability split must never determine a cluster name, caption, or cluster-wide finding.
 
 Do not chain two mechanisms into one name.
 
@@ -64,7 +66,7 @@ safe and [c4] collides. Pair c4-c5 is distinct: [c4] yields and [c5] does not
 resolve, and both collide. Say what each pair shares and what differs.
 </Caption guide>
 
-<This cluster's medoid trial (`output/medoid_trial.yaml` extract)>
+<This cluster's medoid trial (`output/trial<ID>_medoid_analysis.yaml` extract)>
 {medoid_trial}
 </This cluster's medoid trial>
 
@@ -72,7 +74,7 @@ resolve, and both collide. Say what each pair shares and what differs.
 {cluster_context}
 </This cluster's collision count>
 
-<Neighbor parameter-space packs (pair.json + contrast.yaml + neighbor medoid_trial.yaml extracts)>
+<Neighbor parameter-space packs (pair.json + contrast.yaml + neighbor medoid analysis YAML extracts)>
 {neighbor_cards}
 </Neighbor parameter-space packs>
 

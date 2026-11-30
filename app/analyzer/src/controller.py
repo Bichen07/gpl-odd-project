@@ -1277,8 +1277,9 @@ class TrajectoryAnalysisController(Controller):
         """
         if run_folder != Path(run_folder).name or cluster_folder != Path(cluster_folder).name:
             return {"status": "invalid_path"}
-        path = RESULTS_DIR / "batch{}".format(batch_id) / run_folder / cluster_folder / "processed" / "capability.yaml"
-        if not path.is_file():
+        from cluster_paths import resolve_path
+        path = resolve_path(RESULTS_DIR / f"batch{batch_id}" / run_folder / cluster_folder, "capability.yaml", must_exist=True)
+        if path is None or not path.resolve().is_relative_to(RESULTS_DIR.resolve()):
             return {"status": "unavailable", "reason": "capability_card_not_found"}
         try:
             with path.open(encoding="utf-8") as source:
@@ -1294,8 +1295,9 @@ class TrajectoryAnalysisController(Controller):
         """Read a generated visibility artifact without executing analysis."""
         if run_folder != Path(run_folder).name or cluster_folder != Path(cluster_folder).name:
             return {"status": "invalid_path"}
-        path = RESULTS_DIR / "batch{}".format(batch_id) / run_folder / cluster_folder / "processed" / "visibility.yaml"
-        if not path.is_file():
+        from cluster_paths import resolve_path
+        path = resolve_path(RESULTS_DIR / f"batch{batch_id}" / run_folder / cluster_folder, "visibility.yaml", must_exist=True)
+        if path is None or not path.resolve().is_relative_to(RESULTS_DIR.resolve()):
             return {"status": "unavailable", "reason": "visibility_evidence_not_found"}
         try:
             with path.open(encoding="utf-8") as source:
@@ -1311,8 +1313,11 @@ class TrajectoryAnalysisController(Controller):
         """Read generated actor/time annotations without executing analysis."""
         if not re.fullmatch(r"[A-Za-z0-9_.=+-]+", run_folder) or run_folder in {".", ".."} or not re.fullmatch(r"cluster\d+", cluster_folder):
             return {"status": "invalid_path"}
-        path = (RESULTS_DIR / f"batch{batch_id}" / run_folder / cluster_folder / "processed" / "action_annotations.yaml").resolve()
-        if not path.is_relative_to(RESULTS_DIR.resolve()):
+        from cluster_paths import resolve_path
+        path = resolve_path(RESULTS_DIR / f"batch{batch_id}" / run_folder / cluster_folder, "action_annotations.yaml", must_exist=True)
+        if path is None:
+            return {"status": "unavailable", "reason": "action_annotations_not_found"}
+        if not path.resolve().is_relative_to(RESULTS_DIR.resolve()):
             return {"status": "invalid_path"}
         if not path.is_file():
             return {"status": "unavailable", "reason": "action_annotations_not_found"}

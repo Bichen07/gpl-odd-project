@@ -31,7 +31,7 @@ def main() -> None:
         "--products",
         default="medoid",
         help="Comma list: medoid[,summary][,parameter-space-pairs][,label-review]. "
-             "Default is medoid only (one YAML: output/medoid_trial.yaml). label-review runs "
+             "Default is medoid only (one YAML: output/trial<ID>_medoid_analysis.yaml). label-review runs "
              "once per invocation after all cluster_summary.yaml exist and renames "
              "same or near-same labels whose cards show different behavior. "
              "Use 'all' for all products.",
@@ -50,8 +50,8 @@ def main() -> None:
     ci.add_argument("--images-json", default=None,
                     help="Path to JSON mapping cluster id -> [snapshot file names]")
     ci.add_argument("--temperature", type=float, default=0.1)
-    ci.add_argument("--max-llm-snapshots", type=int, default=0,
-                    help="Even-subsample cap when no dashboard image selection (0 = all BEV)")
+    ci.add_argument("--max-llm-snapshots", type=int, default=None,
+                    help="BEV frame cap without a manual selection (default: 6 for single-trial analysis, 0: all)")
     ci.add_argument(
         "--dry-run",
         action="store_true",
@@ -279,7 +279,7 @@ def main() -> None:
             pairs=pairs,
             dry_run=getattr(args, "dry_run", False),
             temperature=getattr(args, "temperature", 0.1),
-            max_llm_snapshots=max_snaps if max_snaps and max_snaps > 0 else None,
+            max_llm_snapshots=max_snaps if max_snaps is not None and max_snaps >= 0 else None,
             images_by_cluster=images_by_cluster,
         )
         out = (

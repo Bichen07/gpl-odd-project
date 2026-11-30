@@ -22,6 +22,9 @@ Wait for `Ready` and leave the terminal open. If the Dashboard is already runnin
 ```bash
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13000:127.0.0.1:3000 YOUR_SSH_TARGET
 ```
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13000:127.0.0.1:3000 carlos11@140.113.208.174
+```
 
 Replace `YOUR_SSH_TARGET` with the host alias or `user@host` you normally use to SSH to the lab computer. Enter your usual SSH authentication if prompted. The command normally prints nothing and stays open. Keep it open while using the Dashboard; press `Ctrl+C` when finished.
 
@@ -39,6 +42,8 @@ For already-saved data, start with the Dashboard. Running a **new analysis** may
 4. Select the CuttingIn vehicle card to inspect its behavior and evidence. Right-click the Replayer and choose **Ask about this moment**, then ask `What was the selected actor doing here?`.
 
 This evidence question does not need an LLM API key. Model-generated questions use the selected provider and key from **Analysis → Model setup**. Archived motion covers only 3,000 of 3,869 analysis trials and may load slowly; see [Phase B](plan1016-1020/PhaseB.md).
+
+Select **one trial in Parameter Space**, then open **Replayer → Liability attribution**. The local attribution needs no API key. For a cited AI explanation, enter your OpenAI key in **Analysis → Model setup**, then click **Explain with gpt-6-luna**. For the Google fallback, select **gemini-3.1-flash-lite** and enter your Google key in Model setup. The report shows token usage and estimated cost after the request. [Details](plan1016-1020/PhaseB.md#editable-liability-attribution)
 
 For Phase D's approval-based actions, start the Dashboard with the following **instead of** the normal command in step 1; then use the same laptop SSH tunnel:
 
@@ -60,7 +65,7 @@ The system does not establish legal responsibility or a certified safety boundar
 
 ## Documentation and research commands
 
-- [Current progress and next steps](plan1016-1020/1110progress.md)
+- [Current progress and next steps](plan1016-1020/current_progress.md)
 - [Implementation plan](plan1016-1020/1016-1020implement_plan.md) and [meeting notes](plan1016-1020/1016-1020meeting.md)
 - [Demo walkthroughs](docs/demos/README.md) and [LLM pipeline](app/llm_pipeline/README.md)
 - [Full historical reference](README-reference.md): Analyzer setup, dataset/BEV generation, LLM commands, tests, Payload and troubleshooting. Its old startup and status text may be outdated; use this README and the phase notes first.

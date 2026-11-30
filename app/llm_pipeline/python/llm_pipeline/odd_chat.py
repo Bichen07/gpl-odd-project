@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from .llm_factory import create_interpretation_llm, has_llm_credentials, api_key_env_hint
-from .paths import run_artifact_path
+from .paths import analyzer_cluster_paths, run_artifact_path, run_source_dir
 
 BRIEFING_FILENAME = "odd_chat_briefing.json"
 CHAT_LOG_FILENAME = "odd_chat_log.jsonl"
@@ -202,8 +202,10 @@ def load_cluster_summaries(run_dir: Path) -> List[Dict[str, Any]]:
     Token counts and the label-review note stay out. A missing file is skipped.
     """
     cards: List[Dict[str, Any]] = []
-    for path in sorted(Path(run_dir).glob("cluster*/output/cluster_summary.yaml")):
-        if not re.fullmatch(r"cluster\d+", path.parents[1].name):
+    paths = analyzer_cluster_paths()
+    for cluster in sorted(run_source_dir(run_dir).glob("cluster[0-9]*")):
+        path = paths.resolve_path(cluster, "cluster_summary.yaml", must_exist=True)
+        if path is None:
             continue
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(doc, dict):
@@ -328,8 +330,9 @@ def fetch_request(run_dir: Path, request: Dict[str, Any]) -> Tuple[Any, str, boo
             cluster_id = int(request.get("cluster"))
         except (TypeError, ValueError):
             return _not_available("medoid")
-        path = run_dir / f"cluster{cluster_id}" / "output" / "medoid_trial.yaml"
-        if not path.is_file():
+        path = analyzer_cluster_paths().resolve_path(run_source_dir(run_dir) / f"cluster{cluster_id}",
+                                                      "medoid_trial.yaml", must_exist=True)
+        if path is None:
             return _not_available("medoid")
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         metrics = doc.get("conflict_metrics") or {}
@@ -441,8 +444,9 @@ def _collision_rates(run_dir: Path) -> Dict[int, Any]:
 
 
 def _medoid_collision_end(run_dir: Path, cluster_id: int) -> Optional[Dict[str, Any]]:
-    path = run_dir / f"cluster{cluster_id}" / "output" / "medoid_trial.yaml"
-    if not path.is_file():
+    path = analyzer_cluster_paths().resolve_path(run_source_dir(run_dir) / f"cluster{cluster_id}",
+                                                      "medoid_trial.yaml", must_exist=True)
+    if path is None or not path.is_file():
         return None
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     metrics = doc.get("conflict_metrics") or {}
@@ -496,8 +500,10 @@ def _fetch_bev(run_dir: Path, request: Dict[str, Any]) -> Tuple[Any, str, bool]:
         cluster_id = int(request.get("cluster"))
     except (TypeError, ValueError):
         return _not_available("bev")
-    path = run_dir / f"cluster{cluster_id}" / "processed" / "snapshots" / "llm_snapshots.json"
-    if not path.is_file():
+    snapshots = analyzer_cluster_paths().resolve_path(run_source_dir(run_dir) / f"cluster{cluster_id}",
+                                                       "snapshots", must_exist=True)
+    path = snapshots / "llm_snapshots.json" if snapshots else None
+    if path is None or not path.is_file():
         return _not_available("bev")
     doc = json.loads(path.read_text(encoding="utf-8"))
     frames = []

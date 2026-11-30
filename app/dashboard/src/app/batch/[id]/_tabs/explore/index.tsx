@@ -12,12 +12,10 @@ type Props = {
   batchId: string;
   savedFilename?: string;
   ego?: string;
-  k?: string;
-  s?: string;
   section?: string;
 };
 export default async function Explore(props: Props) {
-  const { batchId, ego, k, s, section } = props;
+  const { batchId, ego, section } = props;
 
   let saves: SavedTrajectoryAnalysis = null;
   let batch: Batch = null;
@@ -46,8 +44,6 @@ export default async function Explore(props: Props) {
       trials={trials}
       batch={batch}
       ego={ego}
-      k={k}
-      s={s}
       section={section}
     />
   );

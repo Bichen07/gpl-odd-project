@@ -16,12 +16,13 @@ attach jpg files.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
 
-from .paths import run_artifact_path
+from .paths import analyzer_cluster_paths, run_artifact_path, run_source_dir
 
 SAMPLE_WHEN_ABOVE = 6
 PER_CLUSTER_MIN = 1
@@ -51,18 +52,33 @@ def _cluster_trial_dir(run_dir: Path, trial_id: str, cluster: Any) -> Optional[P
     name = _cluster_folder(cluster)
     if name is None:
         return None
-    return Path(run_dir) / name / f"trial_{trial_id}"
+    source = run_source_dir(run_dir)
+    root = source / name
+    paths = analyzer_cluster_paths()
+    medoid = paths.medoid_pack_dir(root)
+    expected_medoid = paths.trial_pack_dir(root, trial_id, medoid=True)
+    if medoid == expected_medoid:
+        return medoid
+    return paths.trial_pack_dir(root, trial_id)
 
 
 def _find_cluster_trial_dir(run_dir: Path, trial_id: str, cluster: Any = None) -> Optional[Path]:
     direct = _cluster_trial_dir(run_dir, trial_id, cluster)
     if direct is not None and direct.is_dir():
         return direct
-    matches = sorted(Path(run_dir).glob(f"cluster*/trial_{trial_id}"))
-    noise = Path(run_dir) / "noise" / f"trial_{trial_id}"
-    if noise.is_dir():
-        matches.append(noise)
-    return matches[0] if matches else None
+    source = run_source_dir(run_dir)
+    matches = [candidate for parent in [*source.glob("cluster[0-9]*"), source / "noise"]
+               for name in (f"trial{trial_id}", f"trial{trial_id}_medoid", f"trial_{trial_id}")
+               if (candidate := parent / name).is_dir()]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _medoid_artifacts(run_dir: Path):
+    paths = analyzer_cluster_paths()
+    for folder in sorted(run_source_dir(run_dir).glob("cluster[0-9]*")):
+        card = paths.resolve_path(folder, "medoid_trial.yaml", must_exist=True)
+        if card is not None:
+            yield folder, card
 
 
 def _read_yaml(path: Path) -> Dict[str, Any]:
@@ -123,11 +139,11 @@ def _trial_row(run_dir: Path, trial_id: str) -> Dict[str, Any]:
 
 
 def _medoid_match(run_dir: Path, trial_id: str) -> Optional[Dict[str, Any]]:
-    for path in sorted(run_dir.glob("cluster*/output/medoid_trial.yaml")):
+    for folder, path in _medoid_artifacts(run_dir):
         doc = _read_yaml(path)
         if str(doc.get("trial_id") or "") != str(trial_id):
             continue
-        cluster_name = path.parents[1].name
+        cluster_name = folder.name
         cluster_id = cluster_name.replace("cluster", "")
         snap_dir = path.parents[1] / "processed" / "snapshots"
         return {
@@ -209,8 +225,10 @@ def locate_trial(run_dir: Path, trial_id: str) -> Dict[str, Any]:
 def cluster_frames(run_dir: Path, cluster_id: int) -> Dict[str, Any]:
     """Jpg files already next to a cluster's snapshot table, plus the medoid id."""
     run_dir = Path(run_dir)
-    snap_dir = run_dir / f"cluster{cluster_id}" / "processed" / "snapshots"
-    medoid = _read_yaml(run_dir / f"cluster{cluster_id}" / "output" / "medoid_trial.yaml")
+    paths = analyzer_cluster_paths()
+    pack = paths.medoid_pack_dir(run_source_dir(run_dir) / f"cluster{cluster_id}")
+    snap_dir = paths.resolve_path(pack, "snapshots")
+    medoid = _read_yaml(paths.resolve_path(pack, "medoid_trial.yaml"))
     return {
         "images": _snapshot_images(run_dir, snap_dir),
         "has_table": (snap_dir / "llm_snapshots.json").is_file(),
@@ -222,20 +240,19 @@ def _stored_trial_ids(run_dir: Path) -> set:
     """Trial ids that already have context, a frame table, or a jpg. Does not render."""
     run_dir = Path(run_dir)
     stored = set()
-    snap_dirs = list(run_dir.glob("cluster*/trial_*/processed/snapshots"))
-    snap_dirs.extend(run_dir.glob("noise/trial_*/processed/snapshots"))
-    for snap_dir in snap_dirs:
-        if (snap_dir / "llm_snapshots.json").is_file() or any(snap_dir.glob("*.jpg")):
-            stored.add(snap_dir.parents[1].name.replace("trial_", "", 1))
-    for context in list(run_dir.glob("cluster*/trial_*/processed/context.md")):
-        stored.add(context.parents[1].name.replace("trial_", "", 1))
-    for context in run_dir.glob("noise/trial_*/processed/context.md"):
-        stored.add(context.parents[1].name.replace("trial_", "", 1))
+    source = run_source_dir(run_dir)
+    for root in [*source.glob("cluster[0-9]*"), source / "noise"]:
+        for pack in root.glob("trial*"):
+            match = re.fullmatch(r"trial_?([0-9]+(?:_[0-9]+)*)(?:_medoid)?", pack.name)
+            if match and ((pack / "processed/context.md").is_file() or
+                          (pack / "processed/context_medoid.md").is_file() or
+                          any((pack / "processed/snapshots").glob("*.jpg"))):
+                stored.add(match[1])
     for folder in run_dir.glob("conversation_trials/trial_*"):
         snap_dir = folder / "snapshots"
         if folder.is_dir() and ((snap_dir / "llm_snapshots.json").is_file() or any(snap_dir.glob("*.jpg"))):
             stored.add(folder.name.replace("trial_", "", 1))
-    for path in run_dir.glob("cluster*/output/medoid_trial.yaml"):
+    for _, path in _medoid_artifacts(run_dir):
         tid = str(_read_yaml(path).get("trial_id") or "")
         snap_dir = path.parents[1] / "processed" / "snapshots"
         context = path.parents[1] / "processed" / "context_medoid.md"
@@ -401,9 +418,11 @@ def _snapshot_dir_for_trial(run_dir: Path, trial_id: str, cluster: Any) -> Optio
     if text.endswith(".0"):
         text = text[:-2]
     if text not in {"", "none", "-1", "noise"}:
-        medoid = _read_yaml(run_dir / f"cluster{text}" / "output" / "medoid_trial.yaml")
+        paths = analyzer_cluster_paths()
+        pack = paths.medoid_pack_dir(run_source_dir(run_dir) / f"cluster{text}")
+        medoid = _read_yaml(paths.resolve_path(pack, "medoid_trial.yaml"))
         if str(medoid.get("trial_id") or "") == str(trial_id):
-            snap = run_dir / f"cluster{text}" / "processed" / "snapshots"
+            snap = paths.resolve_path(pack, "snapshots")
             if (snap / "llm_snapshots.json").is_file():
                 return snap
     legacy = _legacy_trial_dir(run_dir, trial_id) / "snapshots"
@@ -481,14 +500,17 @@ def _context_excerpt(run_dir: Path, trial_id: str, cluster: Any) -> str:
     if trial_dir is None:
         trial_dir = _cluster_trial_dir(run_dir, trial_id, cluster)
     if trial_dir is not None:
+        paths.append(trial_dir / "processed" / f"context_trial{trial_id}.md")
         paths.append(trial_dir / "processed" / "context.md")
     text = "" if cluster is None else str(cluster).strip()
     if text.endswith(".0"):
         text = text[:-2]
     if text not in {"", "none", "-1", "noise"}:
-        medoid = _read_yaml(run_dir / f"cluster{text}" / "output" / "medoid_trial.yaml")
+        cluster_path = run_source_dir(run_dir) / f"cluster{text}"
+        resolver = analyzer_cluster_paths()
+        medoid = _read_yaml(resolver.resolve_path(cluster_path, "medoid_trial.yaml"))
         if str(medoid.get("trial_id") or "") == str(trial_id):
-            paths.append(run_dir / f"cluster{text}" / "processed" / "context_medoid.md")
+            paths.append(resolver.resolve_path(cluster_path, "context_medoid.md"))
     paths.append(_legacy_trial_dir(run_dir, trial_id) / "context.md")
     # A medoid's own timeline is the stored context. A short trial card must not hide it.
     medoid_paths = [path for path in paths if path.name == "context_medoid.md"]

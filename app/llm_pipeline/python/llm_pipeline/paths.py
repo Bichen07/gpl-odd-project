@@ -3,6 +3,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -168,3 +169,13 @@ ANALYZER_SRC = analyzer_src(_PKG_ROOT)
 RESULTS_DIR = results_dir(_PKG_ROOT)
 CLUSTERS_DIR = clusters_dir(_PKG_ROOT)
 PROMPT_TEMPLATES_DIR = prompt_templates_dir(_PKG_ROOT)
+
+
+def analyzer_cluster_paths():
+    """Share the Analyzer's trial pack resolver with CLI and Q&A readers."""
+    source = str(analyzer_src(Path(__file__)))
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    import cluster_paths
+
+    return cluster_paths

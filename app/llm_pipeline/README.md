@@ -112,7 +112,7 @@ HumanMessage   ← common_sense.txt + task template + on-disk placeholders [+ op
 |-------------|---------|
 | [`system_prompt.txt`](prompt_templates/system_prompt.txt) | all |
 | [`common_sense.txt`](prompt_templates/common_sense.txt) | all |
-| [`medoid_trial_prompt.txt`](prompt_templates/medoid_trial_prompt.txt) | `medoid` |
+| [`single_trial_analysis_prompt.txt`](prompt_templates/single_trial_analysis_prompt.txt) | Single-trial and medoid timeline |
 | [`parameter_space_pair_prompt.txt`](prompt_templates/parameter_space_pair_prompt.txt) | `parameter-space-pairs` |
 | [`cluster_summary_prompt.txt`](prompt_templates/cluster_summary_prompt.txt) | `summary` |
 | [`cluster_rename_prompt.txt`](prompt_templates/cluster_rename_prompt.txt) | `label-review` |

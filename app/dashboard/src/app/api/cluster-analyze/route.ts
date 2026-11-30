@@ -39,7 +39,7 @@ function findProjectRoot(start: string): string {
 const PROMPT_FILES: Record<string, string> = {
   system: "system_prompt.txt",
   common_sense: "common_sense.txt",
-  medoid: "medoid_trial_prompt.txt",
+  medoid: "single_trial_analysis_prompt.txt",
   summary: "cluster_summary_prompt.txt",
   parameter_space_pair: "parameter_space_pair_prompt.txt",
 };
@@ -466,10 +466,10 @@ export async function GET(req: NextRequest) {
       const missing: string[] = [];
       if (!medoidReady) {
         if (a != null && medoidByCluster.get(a) !== true) {
-          missing.push(`cluster${a}/output/medoid_trial.yaml`);
+          missing.push(`cluster${a}/trialID_medoid/output/trialID_medoid_analysis.yaml`);
         }
         if (b != null && medoidByCluster.get(b) !== true) {
-          missing.push(`cluster${b}/output/medoid_trial.yaml`);
+          missing.push(`cluster${b}/trialID_medoid/output/trialID_medoid_analysis.yaml`);
         }
       }
       if (!hasProcessContext) missing.push("process/context.md");

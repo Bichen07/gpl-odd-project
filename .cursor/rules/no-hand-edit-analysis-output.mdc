@@ -1,0 +1,13 @@
+---
+description: Analysis YAML under results is written only by the model pipeline
+alwaysApply: true
+---
+
+# Do not edit analysis output
+
+Files under `results/` that record a trial or cluster analysis are model output. This includes `*_analysis.yaml`, `medoid_analysis.yaml`, and `cluster_summary.yaml`.
+
+- Do not create, rewrite, or patch those files by hand, and do not restore them with an editor to change a conclusion.
+- A wrong contact type, reason, or timeline is fixed in the prompt, measurement, or validator, then produced again by the Dashboard analysis request.
+- That request uses the API key entered in Model setup. Do not read a server environment key and do not invent one.
+- Leave the existing file in place until that request overwrites it.

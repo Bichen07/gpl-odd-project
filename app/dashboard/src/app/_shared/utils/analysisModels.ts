@@ -1,5 +1,6 @@
 export const ANALYSIS_MODELS = [
   { id: "gpt-6-luna", provider: "OpenAI" },
+  { id: "gemini-3.1-flash-lite", provider: "Google" },
   { id: "gemini-2.5-flash", provider: "Google" },
   { id: "gemini-2.5-pro", provider: "Google" },
   { id: "gemini-2.5-flash-lite", provider: "Google" },

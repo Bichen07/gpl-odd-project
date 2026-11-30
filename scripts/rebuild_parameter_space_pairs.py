@@ -25,7 +25,7 @@ from typing import Dict, Tuple
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "app" / "analyzer" / "src"))
-from cluster_paths import run_source_dir, run_source_path
+from cluster_paths import resolve_path, run_source_dir, run_source_path
 
 
 def _index_from_existing_packs(run_dir: Path) -> Dict[str, Tuple[int, int]]:
@@ -33,7 +33,10 @@ def _index_from_existing_packs(run_dir: Path) -> Dict[str, Tuple[int, int]]:
     run_dir = Path(run_dir)
     source_dir = run_source_dir(run_dir)
     batch_id = 7
-    for cj in source_dir.glob("cluster*/raw/cluster.json"):
+    for cluster in source_dir.glob("cluster[0-9]*"):
+        cj = resolve_path(cluster, "cluster.json", must_exist=True)
+        if cj is None:
+            continue
         try:
             m = (json.loads(cj.read_text(encoding="utf-8")).get("medoid") or {})
             if m.get("batch_id") is not None:
@@ -91,7 +94,10 @@ def _index_from_existing_packs(run_dir: Path) -> Dict[str, Tuple[int, int]]:
         if tb not in idx and (cb, ca) in folder_ti:
             idx[tb] = (batch_id, folder_ti[(cb, ca)])
 
-    for cj in source_dir.glob("cluster*/raw/cluster.json"):
+    for cluster in source_dir.glob("cluster[0-9]*"):
+        cj = resolve_path(cluster, "cluster.json", must_exist=True)
+        if cj is None:
+            continue
         try:
             m = json.loads(cj.read_text(encoding="utf-8")).get("medoid") or {}
             tid = str(m.get("trial_id") or "")

@@ -31,6 +31,7 @@ Name sides `[cA]` / `[cB]` (for example `[c0]`, `[c4]`).
 - The two medoid cards are the middle trial of each cluster, not these boundary trials. 
 Mention them only in the last paragraph: this side matches its medoid, or it does not. 
 Do not copy the medoid's pass first or yield onto this side. 
+Use medoid-only contact configuration and evidence gaps only in that final medoid comparison. Liability shares are scoped to the trial that produced them and must never be used for either boundary trial or a pair-level conclusion.
 If this boundary trial different with its medoid, do not call `behavior_similarity: inconclusive`.
 - Classify each side with the glossary resolution gate, from this pair's context. Similar whole-trajectory shape does not override that side.
 - Synced BEVs: dual panel at the same shared clock t under `synced_bev/`
@@ -137,11 +138,11 @@ t=9.8–11.0: [c0] opens the gap after a near-miss; [c4] keeps closing. Name the
 {pair_context}
 </Pair context>
 
-<Left cluster medoid trial (`output/medoid_trial.yaml` extract)>
+<Left cluster medoid trial (`output/trial<ID>_medoid_analysis.yaml` extract)>
 {left_medoid_trial}
 </Left cluster medoid trial>
 
-<Right cluster medoid trial (`output/medoid_trial.yaml` extract)>
+<Right cluster medoid trial (`output/trial<ID>_medoid_analysis.yaml` extract)>
 {right_medoid_trial}
 </Right cluster medoid trial>
 

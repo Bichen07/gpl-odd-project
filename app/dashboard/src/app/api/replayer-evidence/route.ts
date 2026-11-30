@@ -1,4 +1,6 @@
+import { indexedMedoidAnnotations, medoidPackDir, trialPackDir } from "../_lib/clusterPaths";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
@@ -14,6 +16,7 @@ const files = {
   capability: "capability.yaml",
   visibility: "visibility.yaml",
   conditional: "conditional_analysis.index.json",
+  context: "context_medoid.md",
 } as const;
 
 export async function GET(request: NextRequest) {
@@ -42,15 +45,28 @@ export async function GET(request: NextRequest) {
       if (!resolved.startsWith(pack + path.sep)) throw new Error("Invalid artifact location");
       return readFile(resolved);
     };
-    const processed = path.join(pack, "processed");
-    const annotationBytes = await read(processed, files.annotations);
     const digest = (value: Buffer) => createHash("sha256").update(value).digest("hex");
     const indexedCluster = Array.isArray(manifest?.clusters)
       ? manifest.clusters.find((row) => String(row?.label) === cluster) : null;
     const index = indexedCluster?.action_annotations;
-    if ((indexedCluster && String(indexedCluster.trial_id) !== trial) ||
-        (index !== undefined && (!index || index.path !== `cluster${cluster}/processed/${files.annotations}` ||
-          index.sha256 !== digest(annotationBytes)))) {
+    const indexedMedoid = !indexedCluster || String(indexedCluster.trial_id) === trial;
+    const plainProcessed = path.join(trialPackDir(pack, trial, false), "processed");
+    const processed = !indexedMedoid && fs.existsSync(path.join(plainProcessed, files.annotations))
+      ? plainProcessed : path.join(medoidPackDir(pack, trial), "processed");
+    if (!indexedMedoid && processed !== plainProcessed) {
+      return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
+    }
+    let indexedFile: string | undefined;
+    if (indexedMedoid && index !== undefined) {
+      try {
+        indexedFile = indexedMedoidAnnotations(runDir, cluster, trial, index?.path);
+      } catch {
+        return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
+      }
+    }
+    const annotationBytes = indexedFile
+      ? await read(path.dirname(indexedFile), path.basename(indexedFile)) : await read(processed, files.annotations);
+    if (indexedMedoid && index && index.sha256 !== digest(annotationBytes)) {
       return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
     }
     const document = parse(annotationBytes.toString("utf8"));
@@ -61,6 +77,11 @@ export async function GET(request: NextRequest) {
       if (!indexedCluster || !index) return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
       const result = readConditionalTrialEvidence(runDir, cluster, trial);
       return NextResponse.json({ status: "ok", ...result });
+    }
+    if (kind === "context") {
+      if (!indexedCluster || !index) return NextResponse.json({ status: "unavailable" }, { status: 404 });
+      const bytes = await read(processed, files.context);
+      return new Response(bytes.toString("utf8"), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
     const supporting = (name: "capability" | "visibility") =>
       readSupportingTrialEvidence(runDir, cluster, trial, name);

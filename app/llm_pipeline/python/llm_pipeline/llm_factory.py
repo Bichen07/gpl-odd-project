@@ -79,6 +79,7 @@ def create_interpretation_llm(
     # Headroom for the feature-scan + motive-evidence CoT; 8192 truncated before
     # the closing YAML fence on longer conflict timelines.
     max_tokens: int = 12288,
+    max_retries: Optional[int] = None,
 ) -> Any:
     """Build a LangChain chat model for multimodal cluster interpretation."""
     name = normalize_model_name(model_name)
@@ -92,6 +93,8 @@ def create_interpretation_llm(
             "api_key": key,
             "max_tokens": max_tokens,
         }
+        if max_retries is not None:
+            kwargs["max_retries"] = max_retries
         # Reasoning models such as GPT-6 do not accept temperature.
         if not name.startswith("gpt-6"):
             kwargs["temperature"] = temperature
@@ -113,6 +116,7 @@ def create_interpretation_llm(
             top_p=top_p,
             max_output_tokens=max_tokens,
             convert_system_message_to_human=True,
+            **({} if max_retries is None else {"max_retries": max_retries}),
         )
 
     raise ValueError(

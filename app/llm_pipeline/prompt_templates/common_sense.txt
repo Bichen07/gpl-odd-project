@@ -34,14 +34,14 @@ Ahead then behind means Ego passed. Do not confuse this bin with the body gap.
 - Name Ego's touching corner from the position line alone: other vehicle ahead and left of Ego is Ego's front-left; ahead and right is front-right; behind and left is rear-left; behind and right is rear-right. `left of ego` is Ego's left.
 - Name only the part of the other vehicle that faces Ego: its rear when it is ahead of Ego, its front when it is behind Ego, its side when it is beside Ego. Leave out its left and right. Example: CuttingIn ahead and left of Ego gives "CuttingIn's rear meets Ego's front-left."
 - `impact_type` follows the two heading arrows on the collision image. The context line has no heading for the other vehicle, so read the arrows. A touch at a box corner does not decide the type: two boxes almost always meet at a corner unless they overlap on one line.
-  - `rear-end`: the arrows point nearly the same way, the gap is closing, and the vehicle behind drives into the one ahead. A corner of the box touching is still a rear-end.
+  - `rear-end`: the arrows point nearly the same way, the other vehicle is behind (not beside), that rear vehicle is faster, and the gap is closing. A corner of the box touching is still a rear-end. A side bearing, or a slower vehicle behind, is a side-swipe.
   - `head-on`: the arrows point nearly opposite ways, and the two fronts meet.
   - `side-swipe`: the arrows differ by a large angle, so one front meets the other's side, or the vehicles run side by side and touch along a side. A corner of the box touching is still a side-swipe.
   - `corner contact`: one vehicle swings a corner into the other. Use it when the arrows point nearly the same way but the gap is opening or the vehicle behind is nearly stopped, because the vehicle ahead turned or changed lane into it. Use it also when the arrows are neither nearly parallel nor a clear side meeting.
   - `unclear`: the arrows, the speeds, and the position line do not settle it.
 - `bearing_sector` is the azimuth bin, filled by the pipeline.
 
-**BEV.** A medoid frame is one panel, Ego-centered, cropped to the named vehicle's center distance plus 2 m, heading up from the trial's initial yaw. That crop follows the named vehicle. A pair frame is two panels at the same clock, one scale (the larger center distance plus 2 m). If the image and the text disagree, use the text and say so in `open_questions`.
+**BEV.** A single-trial frame is one panel, Ego-centered, cropped to the named vehicle's center distance plus 2 m, heading up from the trial's initial yaw. That crop follows the named vehicle. A pair frame is two panels at the same clock, one scale (the larger center distance plus 2 m). If the image and the text disagree, use the text and say so in `open_questions`.
 
 **Stamp reading.**
 - A secondary-agent clause (name, speed, clearance, position) is a fact, not a pre-assigned cause.
@@ -90,6 +90,6 @@ Resume driving, with the last conflict agent already behind and nobody ahead, is
 4. Action stamps.
 One speed sample, or a sub-second brake-onset gap, is not a cause unless the geometry stays split. An action at time t may be explained only with evidence at or before t, plus the recorded outcome. Later events may appear in the timeline and must not be given as the reason for an earlier action. A stamp while the named vehicle is still beyond about 100 m is setup, not the conflict why, unless a metric ties it to the conflict.
 
-**Honesty.** One medoid is not the whole cluster. If the image and the metrics disagree, prefer the metrics and note the uncertainty.
+**Honesty.** Each single-trial observation applies to that trial. If the image and the metrics disagree, prefer the metrics and note the uncertainty.
 
 </Domain Rules & Glossary>

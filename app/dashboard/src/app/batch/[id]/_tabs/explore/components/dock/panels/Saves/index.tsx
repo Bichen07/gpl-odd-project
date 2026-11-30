@@ -32,6 +32,7 @@ import {
   AnalysisProgress,
   ClusteringTask,
   ClusteringResult,
+  type TrajectoryAnalysisResponse,
   getAnalysisProgress,
   getTrajectoryAnalysis,
 } from "@/app/_shared/graphql/queries/clustering";
@@ -40,7 +41,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks";
 import { batchSlice } from "../../../../redux/slices/batch";
 import JSZip from "jszip";
-import { CASE_STUDY_3, readSavedAnalysisArchive } from "@/app/_shared/utils/savedAnalysisArchive";
+import { archivedCaseStudyHeatmapUrl, CASE_STUDY_3, readSavedAnalysisArchive } from "@/app/_shared/utils/savedAnalysisArchive";
 import LZString from "lz-string";
 import {
   ensureTrajectoryAnalysisUniqueness,
@@ -114,7 +115,11 @@ export default function Saves(props: Props) {
       if (!ego?.mfpca?.full) throw new Error("The local archive has no ITRI full-trajectory analysis.");
       ego.trajectoriesFileinfo = { url: CASE_STUDY_3.motionUrl };
       ego.heatmapFileinfo = null;
-      ego.fullHeatmaps = [];
+      const payloadBase = process.env.NEXT_PUBLIC_PAYLOAD_API_ADDRESS ?? "";
+      const fullHeatmaps: TrajectoryAnalysisResponse["fullHeatmaps"] = ego.fullHeatmaps ?? [];
+      ego.fullHeatmaps = fullHeatmaps.map((image) => image.url
+        ? { ...image, url: archivedCaseStudyHeatmapUrl(image.url, payloadBase) }
+        : image);
       ego.mfpca.full.clustering = [await clustering.json()];
       dispatch(batchSlice.actions.setTrajectoryAnalysis(ensureTrajectoryAnalysisUniqueness(analysis).analysis));
       dispatch(batchSlice.actions.selectSavedClustering({ ITRI: { durationMode: "full", clusteringIndex: 0 } }));

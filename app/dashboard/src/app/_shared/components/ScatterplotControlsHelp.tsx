@@ -18,9 +18,14 @@ export const SCATTERPLOT_CONTROL_HELP: ReadonlyArray<{
   description: string;
 }> = [
   {
-    action: "Left click",
+    action: "Left click a point",
     description:
-      "Add or remove a trial from the current selection (Highlight role trials stay selected until you clear or uncheck them in Clustering Selection)",
+      "Add that trial to the selection. Clicking it again leaves it selected. The other selected trials stay.",
+  },
+  {
+    action: "Ctrl + left click",
+    description:
+      "Remove that trial from the selection. The other selected trials stay. Highlight role trials stay selected until you clear them or uncheck them in Clustering Selection.",
   },
   {
     action: "Left drag",

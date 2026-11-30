@@ -1,0 +1,33 @@
+{
+  "schema_version": "liability-share-acceptance/v1",
+  "archived_runs": [
+    {
+      "batch": "8", "save": "lab_casestudy3-3.zip", "run": "6_cluster_s=0.5947",
+      "trials": [
+        {"id": "7752", "contact_s": 12.12, "candidate_item": "III.I.4"},
+        {"id": "7708", "contact_s": null}
+      ]
+    },
+    {
+      "batch": "8", "save": "lab_casestudy3-3.zip", "run": "3_cluster_s=0.8032",
+      "trials": [
+        {"id": "7342", "contact_s": 10.697, "candidate_item": "III.I.4"},
+        {"id": "7752", "contact_s": 12.12, "candidate_item": "III.I.4"}
+      ]
+    },
+    {
+      "batch": "7", "save": "lab_casestudy1_twoAVs-1.zip", "run": "4_cluster_s=0.4804",
+      "trials": [{"id": "2952", "contact_s": null}, {"id": "2951", "contact_s": null}]
+    },
+    {
+      "batch": "9", "save": "lab_casestudy2-3.zip", "run": "4_cluster_s=0.7482",
+      "trials": [
+        {"id": "10230", "contact_s": 18.94, "candidate_item": "III.II.4"},
+        {"id": "10709", "contact_s": 14.077, "candidate_item": "III.I.5"},
+        {"id": "9072", "contact_s": null}
+      ]
+    }
+  ],
+  "expected_archive_share": "no_match",
+  "controlled_case": {"row": "TW-NLIA-2014-05-III.I.4-sole", "shares": [100, 0]}
+}

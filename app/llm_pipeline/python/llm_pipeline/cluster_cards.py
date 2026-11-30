@@ -16,9 +16,13 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .paths import run_source_dir
+from .paths import analyzer_cluster_paths, run_source_dir
 
 _PAIR_DIRNAME_RE = re.compile(r"^c(\d+)-c(\d+)$")
+_CONTACT_CONFIGURATIONS = frozenset({
+    "angle", "front_to_front", "front_to_rear", "rear_to_rear", "rear_to_side",
+    "sideswipe_opposite_direction", "sideswipe_same_direction", "other", "unknown", "not_two_in_transport",
+})
 
 
 def _trim(text: Any, limit: int = 700) -> str:
@@ -34,8 +38,8 @@ def medoid_card_block(cluster_dir: Path) -> Optional[str]:
     except Exception:
         return "(pyyaml unavailable)"
 
-    path = Path(cluster_dir) / "output" / "medoid_trial.yaml"
-    if not path.is_file():
+    path = analyzer_cluster_paths().resolve_path(cluster_dir, "medoid_trial.yaml", must_exist=True)
+    if path is None:
         return None
     try:
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -65,6 +69,17 @@ def medoid_card_block(cluster_dir: Path) -> Optional[str]:
         ]
         if bits:
             cd_line = "- collision: " + ", ".join(bits) + "\n"
+    review = doc.get("liability_analysis")
+    evidence_line = ""
+    if isinstance(review, dict) and review.get("status") in {"insufficient_evidence", "conditional_split", "assigned"}:
+        configuration = review.get("collision_manner")
+        if isinstance(configuration, str) and configuration in _CONTACT_CONFIGURATIONS:
+            evidence_line = f"- medoid-only contact configuration: {configuration}\n"
+        missing = review.get("missing")
+        if isinstance(missing, list):
+            gaps = [_trim(item, 180) for item in missing if isinstance(item, str) and "%" not in item]
+            if gaps:
+                evidence_line += f"- medoid-only evidence gaps: {'; '.join(gaps[:4])}\n"
     # Cluster tag only — never expose trial_id to LLM-facing text.
     cname = Path(cluster_dir).name  # e.g. cluster0
     clab = cname.replace("cluster", "c") if cname.startswith("cluster") else cname
@@ -75,6 +90,7 @@ def medoid_card_block(cluster_dir: Path) -> Optional[str]:
         f"ttc={cm.get('ttc')} d={cm.get('d')}\n"
         f"- outcome: {_trim(doc.get('outcome'), 200)}\n"
         f"{cd_line}"
+        f"{evidence_line}"
         f"- timeline: {ev_txt or 'n/a'}\n"
         f"- motive_summary: {_trim(doc.get('motive_summary'))}"
     )

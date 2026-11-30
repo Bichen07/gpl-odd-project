@@ -1,7 +1,6 @@
 <Your Task>
-Analyze ONE cluster medoid (representative archetype of its cluster, not the whole
-cluster). Refer to it as `[cN]` / "this medoid".
-Inputs: medoid context timeline (`processed/context_medoid.md`) and **single-panel** BEV
+{trial_task}
+Inputs: trial context timeline (`processed/{context_filename}`) and **single-panel** BEV
 frames (Ego-centered, half-extent = Ego–named vehicle distance + 2 m, fixed initial-yaw
 up; titles include burst timing e.g. `0p5s_before_APPROACH_Oncoming` — see
 common_sense BEV guide).
@@ -9,6 +8,12 @@ Fill **agent_interactions** from the glossary gate: one row per agent Ego
 responded to, named vehicle first, each row only `agent` + `resolution`.
 Then walk Ego vs **each** agent that appears with metrics: why it slowed,
 sped up, braked, yielded, or turned. Ignore junction enter/exit filler.
+Use 6–15 distinct timeline timestamps. When verified replay evidence is supplied,
+end at the exact verified contact time or last replay sample if contact is unverified.
+Assign striking and struck vehicles when the glossary Impact rule is settled.
+Leave both null when the headings differ widely, the gap is opening, or the vehicle behind is nearly stopped.
+Keep footprint clearance and center gap separate. Ground behavior in observable actions.
+Do not infer driver intent, a safe-gap violation, or a liability percentage.
 
 If context shows a collision outcome, describe the collision in the LAST
 `decision_timeline` entry and in `collision_detail` (impact type, who struck
@@ -17,7 +22,7 @@ whom, which sides touched, speeds), judged with the glossary Impact rule.
 </Your Task>
 
 <Collision anatomy (required when outcome: collision)>
-Read the collision / near-miss lines in the medoid context and the final BEV frames.
+Read the collision / near-miss lines in the trial context and the final BEV frames.
 Use the full, precise metric descriptions written in context, including the named vehicle's
 azimuth relative to Ego heading, both vehicle speeds, center-to-center distance,
 and its closing/opening rate.
@@ -36,7 +41,7 @@ Keep CoT terse — telegraphic bullets, no restating the inputs. The YAML fence 
 be reached; never end without it.
 
 Step 0 — Notable features (EXTRACT, do not invent). List 6-12 one-line bullets
-taken from medoid context / BEV with their times. Read the header **Agents:**
+taken from trial context / BEV with their times. Read the header **Agents:**
 list. Include: brake or decelerate onsets, speed rise/drop, named-vehicle
 geometry, same-lane TURN_*, named vehicle LANE_CHANGE_* that Ego reacts to,
 outcome stamp, post-peak accelerate or turn, **and** any secondary-agent
@@ -44,7 +49,7 @@ metrics on those stamps (Parking distance/clearance/speed). Tag each
 `pre-peak` / `post-peak` vs peak conflict time in context, or `setup` when
 the named vehicle is still d ≳ 100 m (setup features stay out of the why).
 
-Then walk the medoid chronologically. **Before any why**, state pass/yield
+Then walk the trial chronologically. **Before any why**, state pass/yield
 **vs the named vehicle** (common_sense gate; closed 3-set only). Use the
 agent name from the context prose (`Oncoming`, `CuttingIn`, `Parking`).
 A filename token such as `Opposite` is the same vehicle as `Oncoming`;
@@ -76,7 +81,7 @@ Lateral / heading (only when context or BEV shows it):
 - named vehicle lane-change left/right — name the vehicle and direction; this is
   named-vehicle motion, not an Ego action unless Ego reacts to it
 
-Situation clause (REQUIRED on every non-trivial entry — quote from context_medoid.md):
+Situation clause (REQUIRED on every non-trivial entry — quote from {context_filename}):
 - named vehicle name + the context phrase, e.g. "CuttingIn ahead of Ego
   (center-to-center distance=11.7 m)"
 - when the stamp gives them, or at COLLISION: also quote the named vehicle speed and gap
@@ -133,7 +138,7 @@ agent_interactions:
     resolution: "pass_first" | "yield" | "unresolved"
   # more rows only for agents Ego actually responded to (e.g. Parking)
 decision_timeline:
-  - timestamp: <float>        # same clock as context_medoid.md / Replayer
+  - timestamp: <float>        # same clock as {context_filename} / Replayer
     description: "<verb + quoted numbers + situation. One why clause.>"
   # 6-15 entries spanning approach → conflict → outcome.
   # LAST entry = final outcome. If collision, LAST uses collision phrasing.
@@ -181,7 +186,7 @@ GOOD:
   CuttingIn is behind, Ego slows again because Parking is ahead and closing.
 </Motive summary guide>
 
-<!-- Filled by the pipeline from processed/context_medoid.md (INPUT — not part of YAML output) -->
-<Medoid context>
+<!-- Filled by the pipeline from processed/{context_filename} (INPUT — not part of YAML output) -->
+<Trial context>
 {trial_context}
-</Medoid context>
+</Trial context>

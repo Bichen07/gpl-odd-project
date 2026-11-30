@@ -1565,9 +1565,11 @@ def format_conflict_timeline_sentences(
     lines = [
         "## Conflict timeline",
         "",
-        "Chronological action and BEV stamps for this cluster medoid. Metric names "
-        "are defined in the domain glossary. The primary conflict vehicle appears "
-        "on every line; secondary agents (e.g. Parking) appear on the same line "
+        "Chronological action and BEV stamps for this trial. Metric names "
+        "are defined in the domain glossary. Each stamp has separate blocks: "
+        "Pair is the relationship between Ego and the primary conflict vehicle; "
+        "Ego and that vehicle each list speed, lateral speed, and heading versus "
+        "the road; a secondary agent (e.g. Parking) is its own block "
         f"only when within {gate_m} m at that timestamp. "
         "Infer pass/yield from how the longitudinal relationship changes over time "
         f"— this header is not a verdict.{clock_note}",
@@ -1593,6 +1595,24 @@ def format_conflict_timeline_sentences(
         except Exception:
             secondary_agents = []
 
+    def _road_motion(track_id: Optional[int]) -> List[str]:
+        if traj_df is None or track_id is None:
+            return []
+        try:
+            from kinematics_context import sample_kinematics_at_time
+
+            sample = sample_kinematics_at_time(
+                traj_df, track_id=int(track_id), t=float(fr.t), map_tracks_csv=map_tracks_csv,
+            )
+        except Exception:
+            return []
+        bits: List[str] = []
+        if sample.get("v_lat") is not None:
+            bits.append(f"lateral_speed={float(sample['v_lat']):+.2f} m/s")
+        if sample.get("vs_road") is not None:
+            bits.append(f"heading_vs_road={float(sample['vs_road']):+.1f}°")
+        return bits
+
     for i, fr in enumerate(selection.frames):
         gloss = (
             fr.timeline_gloss(
@@ -1607,69 +1627,54 @@ def format_conflict_timeline_sentences(
             )
         )
         t_disp = float(fr.t) - off
-        parts = [f"At t={t_disp:.2f} s, {gloss}"]
+        head = [f"At t={t_disp:.2f} s, {gloss}"]
         turn_extra = _turn_detail_phrase(fr.label, fr.t, action_data)
         if turn_extra:
-            parts.append(turn_extra)
-        if fr.d is not None and fr.az is not None:
-            sector = _bearing_sector(fr.az)
-            pname = display_agent_name(fr.vehicle_name, vehicle_fallback)
-            parts.append(
-                _named_vehicle_relation_phrase(
-                    pname, sector, float(fr.d), float(fr.az)
-                )
-            )
+            head.append(turn_extra)
+        lines.append("- " + "; ".join(head) + ".")
+
         pname = display_agent_name(fr.vehicle_name, vehicle_fallback)
-        rel_tok = format_rel_position_token(
-            fr.rel_long_m, fr.rel_lat_m, pname
-        )
+        pair: List[str] = []
+        if fr.d is not None and fr.az is not None:
+            pair.append(_named_vehicle_relation_phrase(
+                pname, _bearing_sector(fr.az), float(fr.d), float(fr.az),
+            ))
+        rel_tok = format_rel_position_token(fr.rel_long_m, fr.rel_lat_m, pname)
         if rel_tok:
-            parts.append(rel_tok)
+            pair.append(rel_tok)
         pass_tok = format_longitudinal_relationship_token(fr.pass_state, pname)
         if pass_tok:
-            parts.append(pass_tok)
+            pair.append(pass_tok)
         clear_tok = format_minimum_vehicle_boundary_distance_token(fr.clearance_m)
         if clear_tok:
-            parts.append(clear_tok)
-        if fr.v_ego is not None:
-            parts.append(f"ego speed={float(fr.v_ego):.1f} m/s")
-        if traj_df is not None:
-            try:
-                from kinematics_context import sample_kinematics_at_time
-
-                k = sample_kinematics_at_time(
-                    traj_df,
-                    track_id=0,
-                    t=float(fr.t),
-                    vehicle_tid=fr.vehicle_track_id,
-                    map_tracks_csv=map_tracks_csv,
-                )
-                if k and k.get("v_lat") is not None:
-                    lat_bits = [f"lateral_speed={float(k['v_lat']):+.2f} m/s"]
-                    if k.get("vs_road") is not None:
-                        lat_bits.append(
-                            f"heading_vs_road={float(k['vs_road']):+.1f}°"
-                        )
-                    parts.append(", ".join(lat_bits))
-            except Exception:
-                pass
+            pair.append(clear_tok)
         if fr.ttc is not None and float(fr.ttc) < 5.0:
-            parts.append(f"estimated time to collision≈{float(fr.ttc):.2f} s")
-        # Vehicle speed / closing rate only matter once the gap is tight —
-        # this is exactly the evidence needed to tell "who is catching up to
-        # whom" at approach/collision, so surface it for near + very-close
-        # bands (and always at COLLISION) instead of dropping it everywhere.
+            pair.append(f"estimated time to collision≈{float(fr.ttc):.2f} s")
+        # Closing rate matters once the gap is tight, so the pair block can
+        # show who is catching up without mixing that rate into another actor.
         is_close = fr.d is not None and float(fr.d) < 15.0
         is_collision = "COLLISION" in str(fr.label or "").upper()
+        if (is_close or is_collision) and fr.closing is not None:
+            closing_tok = format_closing_token(float(fr.closing))
+            if closing_tok:
+                pair.append(closing_tok)
+        if pair:
+            lines.append("  - Pair: " + "; ".join(pair) + ".")
+
+        ego: List[str] = []
+        if fr.v_ego is not None:
+            ego.append(f"speed={float(fr.v_ego):.1f} m/s")
+        ego.extend(_road_motion(0))
+        if ego:
+            lines.append("  - Ego: " + "; ".join(ego) + ".")
+
+        other: List[str] = []
         if (is_close or is_collision) and fr.v_vehicle is not None:
-            pname = display_agent_name(fr.vehicle_name, vehicle_fallback)
-            parts.append(
-                f"{pname} speed={float(fr.v_vehicle):.2f} m/s"
-            )
-            if fr.closing is not None:
-                closing_tok = format_closing_token(float(fr.closing))
-                if closing_tok:
-                    parts.append(closing_tok)
+            other.append(f"speed={float(fr.v_vehicle):.2f} m/s")
+        other.extend(_road_motion(fr.vehicle_track_id))
+        if other:
+            lines.append(f"  - {pname}: " + "; ".join(other) + ".")
+
         if secondary_agents and traj_df is not None and secondary_inline_clauses is not None:
             try:
                 for clause in secondary_inline_clauses(
@@ -1682,11 +1687,9 @@ def format_conflict_timeline_sentences(
                     include_v_ego=False,
                     include_rolling_speed=False,
                 ):
-                    parts.append(clause)
+                    lines.append(f"  - {clause}.")
             except Exception:
                 pass
-        sentence = "; ".join(parts) + "."
-        lines.append(f"- {sentence}")
         if filenames is not None and i < len(filenames):
             # Drop trial_<esmini>_ prefix in LLM-facing citations; BEV labels
             # already use t=… — event (see ClusterInterpreter._snapshot_label).

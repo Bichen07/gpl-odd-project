@@ -1075,8 +1075,9 @@ class Tier2BevRenderer:
                     trial_label = str(trial_index)
                 action_yaml = None
                 if action_yaml_dir:
-                    candidate = Path(action_yaml_dir) / f"cluster{label}" / "action.yaml"
-                    if candidate.is_file():
+                    from cluster_paths import resolve_path
+                    candidate = resolve_path(Path(action_yaml_dir) / f"cluster{label}", "action.yaml", must_exist=True)
+                    if candidate is not None:
                         action_yaml = str(candidate)
                 snaps = self.render_trial_from_esmini_csv(
                     batch_id,

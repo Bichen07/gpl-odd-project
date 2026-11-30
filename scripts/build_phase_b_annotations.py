@@ -20,7 +20,7 @@ if str(ANALYZER) not in sys.path:
     sys.path.insert(0, str(ANALYZER))
 
 from action_annotations import build_action_annotations, index_run_annotations, save_action_annotations
-from cluster_paths import atomic_text_output
+from cluster_paths import atomic_text_output, resolve_path
 
 
 def main() -> int:
@@ -50,8 +50,8 @@ def main() -> int:
                 continue
             label = cluster_dir.name.removeprefix("cluster")
             trial_id = trial_by_label.get(label)
-            action_path = cluster_dir / "processed" / "action.yaml"
-            if trial_id is None or not action_path.is_file():
+            action_path = resolve_path(cluster_dir, "action.yaml", must_exist=True)
+            if trial_id is None or action_path is None:
                 continue
             try:
                 action = yaml.safe_load(action_path.read_text(encoding="utf-8")) or {}
