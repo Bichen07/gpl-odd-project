@@ -13,7 +13,7 @@ Start the Dashboard and SSH tunnel using the laptop workflow in the repository R
 
 ## Guided visual analysis
 
-- Open Batch 8. Under Saves, choose **Case Study 3 · Archived demo** and select **C0: Pass First Safe**, trial 8026. In Time mode, seek to 9.70 s and pause.
+- Open Batch 8. Open **Saves → Payload saves → lab_casestudy3-3.zip**. Choose `3_cluster_s=0.8032` and select **C0: Pass First Safe**, trial 8026. In Time mode, seek to 9.70 s and pause.
 - Open CuttingIn's card and ask `What was the selected actor doing here?` in Conversation. Expect derived near-miss and cut-in evidence with source citation. Check Play advances the clock and Pause freezes it.
 - Reset by unloading the analysis or reloading the page. Actor intent and actual detection remain unavailable.
 - Source identities are in `guided_analysis/manifest.json`.

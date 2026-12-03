@@ -15,9 +15,9 @@
 
 | Action | Expected result |
 | --- | --- |
-| Saves → **Case Study 3 · Archived demo** → C0 → **9.70 s** | CuttingIn card, 4.45 m, 2.25 s, `derived`. Play moves the clock; Pause holds it. |
-| Load **Case Study 3 · Archived demo** with Heatmap enabled in **Time** mode | The Heatmap reads the archive’s original eight PNG references through the configured Payload proxy. The archived images cover 3,000 motion rows. |
-| **Manage saves** | One read-only demo row. Payload `lab_casestudy3-3.zip` is document 208; document 210 is its cache. **Done** returns to the compact list. |
+| Saves → **lab_casestudy3-3.zip** → `3_cluster_s=0.8032` → C0 → **9.70 s** | CuttingIn card, 4.45 m, 2.25 s, `derived`. Play moves the clock; Pause holds it. |
+| Load **lab_casestudy3-3.zip** with Heatmap enabled in **Time** mode | Verify the Heatmap renders for the selected clustering. |
+| **Manage saves** | Payload `lab_casestudy3-3.zip` is document 208. Document 210 is its cache and appears in Manage saves. **Done** returns to the compact list. |
 | Select one trial in Parameter Space, then click **Liability attribution** in Replayer | The side panel opens for the selected trial and gives a short reason with links to the replay and sources. |
 
 - [x] Accepted 2026-11-09. Changed clustering or annotation bytes return HTTP 409; intact archives return HTTP 200.

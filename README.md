@@ -36,7 +36,7 @@ For already-saved data, start with the Dashboard. Running a **new analysis** may
 
 #### Phase B — Batch 8 Replayer quick check
 
-1. In **Saves**, select **Case Study 3 · Archived demo**.
+1. Open **Saves → Payload saves → lab_casestudy3-3.zip**, then choose `3_cluster_s=0.8032` in Clustering.
 2. In **Clustering → Medoid**, select **C0: Pass First Safe** (Trial 8026).
 3. Wait for motion data to load. In **Replayer**, press **Play** and **Pause**, then move to approximately **9.70 s**.
 4. Select the CuttingIn vehicle card to inspect its behavior and evidence. Right-click the Replayer and choose **Ask about this moment**, then ask `What was the selected actor doing here?`.

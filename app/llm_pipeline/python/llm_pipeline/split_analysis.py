@@ -838,8 +838,8 @@ def run_split_analysis(
             pack = extract_conflict_pack(cluster_dir)
             pack["trial_id"] = medoid_tid
             pack["collided"] = mblk.get("collided")
-            # Align Replayer / Heatmap: rebase absolute esmini times onto
-            # the Payload observation clip (StartValidCondition → t=0).
+            # The esmini cut is recorded in clip_time.json. Snapshot and
+            # action times are already on the trajectory clock, so they stay.
             clip_start = load_clip_start(cluster_dir, medoid_tid)
             if clip_start is not None:
                 write_clip_time(
@@ -847,8 +847,8 @@ def run_split_analysis(
                 )
                 pack = rebase_conflict_pack(pack, clip_start)
                 print(
-                    f"  clip_start_esmini_s={clip_start:.3f} "
-                    f"(medoid times rebased to analysis/Payload clock)"
+                    f"  esmini cut clip_start_esmini_s={clip_start:.3f} "
+                    f"recorded in clip_time.json; metric times stay on the trajectory clock"
                 )
             else:
                 # Not fatal: dataset_builder trajectory.csv is often already
@@ -880,7 +880,7 @@ def run_split_analysis(
                     "stub": True,
                 }
                 if clip_start is not None:
-                    stub["clip_start_esmini_s"] = round(float(clip_start), 3)
+                    stub["clip_start_esmini_s"] = 0.0
                     stub["time_origin"] = "payload_observation_clip"
                 stub = apply_collision_detail(stub, pack)
                 stub = ensure_named_vehicle_agent_interaction(stub, pack)
@@ -910,7 +910,7 @@ def run_split_analysis(
                         "narrative": narr.strip(),
                     }
                 if clip_start is not None:
-                    parsed["clip_start_esmini_s"] = round(float(clip_start), 3)
+                    parsed["clip_start_esmini_s"] = 0.0
                     parsed["time_origin"] = "payload_observation_clip"
                 parsed = apply_collision_detail(parsed, pack)
                 # Why is motive_summary + timeline description. Drop a leftover

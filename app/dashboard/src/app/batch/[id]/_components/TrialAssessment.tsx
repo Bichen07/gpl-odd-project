@@ -72,40 +72,48 @@ const stamp = (time: number) => `${time.toFixed(2)} s`;
 const SHARE_COLORS = ["#1F4E79", "#E09F3E"];
 const TIME_IN_TEXT = /(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*s\b/g;
 
+function statuteLinks(statute: string) {
+  const links: { label: string; href: string }[] = [];
+  const seen = new Set<string>();
+  for (const clause of statute.split("。")) {
+    const kind = clause.includes("道安") ? "道安" : clause.includes("條例") ? "條例" : "";
+    if (!kind) continue;
+    const pcode = kind === "條例" ? "K0040012" : "K0040013";
+    const law = kind === "條例" ? "道路交通管理處罰條例" : "道路交通安全規則";
+    for (const match of clause.matchAll(/第(\d+)條/g)) {
+      const href = `https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=${pcode}&flno=${match[1]}`;
+      if (seen.has(href)) continue;
+      seen.add(href);
+      links.push({ label: `${law}第${match[1]}條`, href });
+    }
+  }
+  return links;
+}
+
 function ShareBar({ shares }: { shares: { actor: string; percentage: number }[] }) {
-  const drawn = shares.some(({ percentage }) => percentage > 0)
-    ? shares.filter(({ percentage }) => percentage > 0) : shares;
   return <Box>
     <Stack direction="row" justifyContent="space-between" alignItems="flex-end" gap={1}>
       {shares.map(({ actor, percentage }, index) => <Box key={actor}
         sx={{ minWidth: 0, textAlign: index === shares.length - 1 ? "right" : "left" }}>
         <Stack direction="row" alignItems="center" justifyContent={index === shares.length - 1 ? "flex-end" : "flex-start"} gap={0.75}>
-          {percentage > 0 && <Box aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: "2px", flexShrink: 0,
-            bgcolor: SHARE_COLORS[index % SHARE_COLORS.length] }} />}
+          <Box aria-hidden="true" sx={{ width: 8, height: 8, borderRadius: "2px", flexShrink: 0,
+            bgcolor: SHARE_COLORS[index % SHARE_COLORS.length] }} />
           <Typography sx={{ fontSize: 12, lineHeight: 1.2, color: "#757575" }}>{actor}</Typography>
         </Stack>
         <Typography sx={{ fontSize: 28, fontWeight: 600, lineHeight: 1.15, color: "#212121" }}>{percentage}%</Typography>
       </Box>)}
     </Stack>
     <Stack direction="row" aria-hidden="true" sx={{ mt: 1, height: 14, borderRadius: "4px", overflow: "hidden",
-      gap: drawn.length > 1 ? "1px" : 0 }}>
-      {drawn.map((share) => {
-        const index = shares.findIndex((item) => item.actor === share.actor);
-        return <Box key={share.actor} sx={{ flex: Math.max(share.percentage, 1), bgcolor: SHARE_COLORS[index % SHARE_COLORS.length] }} />;
-      })}
+      gap: shares.filter((share) => share.percentage > 0).length > 1 ? "1px" : 0 }}>
+      {shares.map((share, index) => share.percentage > 0 && <Box key={share.actor} sx={{
+        flexGrow: share.percentage, flexShrink: 1, flexBasis: 0,
+        bgcolor: SHARE_COLORS[index % SHARE_COLORS.length],
+      }} />)}
     </Stack>
   </Box>;
 }
 
 function ReasonText({ text, seek }: { text: string; seek?: (time: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
-  useEffect(() => {
-    const el = body.current;
-    if (!el || open) return;
-    setOverflow(el.scrollHeight > el.clientHeight + 1);
-  }, [text, open, seek]);
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(TIME_IN_TEXT)) {
@@ -118,13 +126,29 @@ function ReasonText({ text, seek }: { text: string; seek?: (time: number) => voi
     last = index + match[0].length;
   }
   if (last < text.length) nodes.push(text.slice(last));
-  return <Box>
-    <Box ref={body} sx={{ fontSize: 14, lineHeight: 1.55, color: "#212121", overflowWrap: "anywhere",
-      ...(open ? {} : { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }) }}>
-      {nodes}
-    </Box>
-    {(overflow || open) && <Button size="small" onClick={() => setOpen((value) => !value)}
-      sx={{ px: 0, minWidth: 0, mt: 0.25, fontSize: 12, color: "#757575" }}>{open ? "Less" : "More"}</Button>}
+  return <Box sx={{ fontSize: 14, lineHeight: 1.55, color: "#212121", overflowWrap: "anywhere" }}>{nodes}</Box>;
+}
+
+function RuleBasis({ allocation }: { allocation: {
+  id?: string; item: string; page: number; url: string; text?: string; statute?: string; excerpt?: string;
+} }) {
+  const title = allocation.id || allocation.item;
+  const quote = allocation.text || allocation.excerpt;
+  const links = statuteLinks(allocation.statute ?? "");
+  return <Box component="details" sx={{ "& summary": { cursor: "pointer", color: "#1F4E79", fontSize: 13, lineHeight: 1.45 } }}>
+    <summary>{title} · PDF p. {allocation.page}</summary>
+    <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+      {quote && <Typography sx={{ fontSize: 14, lineHeight: 1.55, overflowWrap: "anywhere" }}>
+        <mark lang="zh-Hant">{quote}</mark>
+      </Typography>}
+      {allocation.statute && <Typography sx={{ fontSize: 13, lineHeight: 1.45, color: "#212121", overflowWrap: "anywhere" }}>
+        {allocation.statute}
+      </Typography>}
+      <SourceLink id={title} label={`Open PDF page ${allocation.page}`} href={allocation.url} />
+      {links.map((link) => <Typography key={link.href} component="a" href={link.href} target="_blank" rel="noreferrer"
+        sx={{ fontSize: 13, lineHeight: 1.45, color: "#1F4E79", textDecoration: "none", overflowWrap: "anywhere",
+          "&:hover": { textDecoration: "underline" } }}>{link.label}</Typography>)}
+    </Stack>
   </Box>;
 }
 const defaultAssumptions: ComparisonSettings = {
@@ -298,11 +322,11 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
             {savedReplayEvidence && <Typography sx={quiet}>Saved replay assessment</Typography>}
             {result.report_status === "storage_failed" && <Alert severity="warning">The assessment could not be saved.</Alert>}
             {modelReview?.status === "conditional_split" && <Typography sx={quiet}>Conditional insurance-table split</Typography>}
-            {shownShares ? <ShareBar shares={shownShares} /> : result && <Typography sx={quiet}>No share assigned</Typography>}
-            {shownAllocation && <SourceLink id={"id" in shownAllocation && shownAllocation.id ? shownAllocation.id : shownAllocation.item}
-              href={shownAllocation.url}
-              label={`${"id" in shownAllocation && shownAllocation.id ? shownAllocation.id : shownAllocation.item} · PDF p. ${shownAllocation.page}`} />}
+            {shownShares ? <ShareBar shares={shownShares} /> : result && <Typography sx={quiet}>
+              {modelReview?.status === "insufficient_evidence" ? "Insufficient evidence" : "No share assigned"}
+            </Typography>}
             {shownReason && <ReasonText text={shownReason} seek={seek} />}
+            {shownAllocation && !assignedShare && <RuleBasis allocation={shownAllocation} />}
             {modelReview?.schema_version === "model-liability-review/v2" && modelReview.candidate_validation?.status === "partial" &&
               <Typography sx={quiet}>{modelReview.candidate_validation.rejected_branches.join(" · ")}</Typography>}
             {modelReview?.duties.map((duty) => "label" in duty && duty.label && "url" in duty && duty.url

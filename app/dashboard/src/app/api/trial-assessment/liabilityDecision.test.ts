@@ -59,6 +59,17 @@ test("combined review uses the full allocation index and rejects unbound output"
   assert.equal(parse(preserved).motive_summary, "Preserve this scalar style");
   assert.match(preserved, /# model\nmotive_summary:/);
   assert.equal(parse(renderTrialYaml(original, selected, undefined, pythonYaml)).motive_summary, "Original");
+  const priced = renderTrialYaml(output, selected, { Prompt: 115818, Completion: 8938, Total: 124756, USD: 0.0160508 });
+  assert.equal(parse(priced).llm_meta.token_usage.USD, 0.016051);
+  assert.equal(parse(priced).motive_summary, "Original");
+  const stale = "agent_interactions: []\ndecision_timeline: []\nmotive_summary: Original\nopen_questions: []\nconflict_metrics:\n  peak_t: 18.84\n  brake_t: 5.4\n  impact:\n    t: 18.84\ntrial_id: '1'\nclip_start_esmini_s: 0.1\ntime_origin: payload_observation_clip\nliability_analysis:\n  status: insufficient_evidence\n";
+  const freshPack = "agent_interactions: []\ndecision_timeline: []\nmotive_summary: Fresh\nopen_questions: []\nconflict_metrics:\n  peak_t: 18.94\n  brake_t: 5.5\n  impact:\n    t: 18.94\ntrial_id: '1'\nclip_start_esmini_s: 0\ntime_origin: payload_observation_clip\n";
+  const corrected = parse(renderTrialYaml(stale, selected, undefined, freshPack));
+  assert.equal(corrected.motive_summary, "Original");
+  assert.equal(corrected.conflict_metrics.peak_t, 18.94);
+  assert.equal(corrected.conflict_metrics.brake_t, 5.5);
+  assert.equal(corrected.conflict_metrics.impact.t, 18.94);
+  assert.equal(corrected.clip_start_esmini_s, 0);
   const newOutput = parse(renderTrialYaml(null, selected));
   assert.equal(newOutput.facts, undefined);
   assert.equal(newOutput.clock, undefined);

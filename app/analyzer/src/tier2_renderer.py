@@ -966,6 +966,7 @@ class Tier2BevRenderer:
             fill_lane_polygons=False,
             draw_ref_lines=True,
             draw_ref_arrows=False,
+            mark_reference_crossing=True,
             max_road_labels=5,
             view_rotation_deg=yaw,
             view_rotation_center=center if yaw is not None else None,

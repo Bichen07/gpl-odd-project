@@ -23,6 +23,8 @@ export function createRightClickTraceHandlers(args: {
 
   const onMouseDown = (event: MouseEvent) => {
     if (event.button !== 2) return;
+    // Ctrl/Meta + click removes a trial. On Linux that click is delivered as button 2.
+    if (event.ctrlKey || event.metaKey) return;
     // Prevent browser context menu / default drag behaviour on the canvas.
     event.preventDefault();
     rightDown = { x: event.clientX, y: event.clientY };
@@ -33,6 +35,10 @@ export function createRightClickTraceHandlers(args: {
   };
 
   const onMouseUp = (event: MouseEvent) => {
+    if (event.ctrlKey || event.metaKey) {
+      rightDown = null;
+      return;
+    }
     if (event.button !== 2) return;
     const start = rightDown;
     rightDown = null;

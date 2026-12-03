@@ -1571,6 +1571,8 @@ def format_conflict_timeline_sentences(
         "Ego and that vehicle each list speed, lateral speed, and heading versus "
         "the road; a secondary agent (e.g. Parking) is its own block "
         f"only when within {gate_m} m at that timestamp. "
+        "A reference-line line is added only when part of a vehicle rectangle "
+        "is across the geometric centerline. That line is not a painted marking. "
         "Infer pass/yield from how the longitudinal relationship changes over time "
         f"— this header is not a verdict.{clock_note}",
         "",
@@ -1690,6 +1692,28 @@ def format_conflict_timeline_sentences(
                     lines.append(f"  - {clause}.")
             except Exception:
                 pass
+        if traj_df is not None and map_tracks_csv:
+            ref_actors: List[Tuple[int, str, bool]] = [(0, "Ego", True)]
+            if fr.vehicle_track_id is not None:
+                ref_actors.append((int(fr.vehicle_track_id), pname, True))
+            for ag in secondary_agents:
+                ref_actors.append(
+                    (int(ag.track_id), display_agent_name(ag.name), False)
+                )
+            try:
+                from reference_line import reference_line_sentence
+
+                ref_line = reference_line_sentence(
+                    traj_df,
+                    float(fr.t),
+                    ref_actors,
+                    map_tracks_csv,
+                    gate_m=float(gate_m),
+                )
+            except Exception:
+                ref_line = None
+            if ref_line:
+                lines.append(f"  - {ref_line}")
         if filenames is not None and i < len(filenames):
             # Drop trial_<esmini>_ prefix in LLM-facing citations; BEV labels
             # already use t=… — event (see ClusterInterpreter._snapshot_label).

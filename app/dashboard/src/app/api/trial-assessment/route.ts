@@ -368,7 +368,8 @@ async function assessTrial(request: NextRequest, progress: (stage: AssessmentSta
             ...report, analysis_artifact: artifact, selected_analysis: { ...assessment.selected_analysis, identity: scope },
           });
         }, timelineUsage ? { Prompt: timelineUsage.input_tokens, Completion: timelineUsage.output_tokens,
-          Total: timelineUsage.input_tokens + timelineUsage.output_tokens } : undefined, trialYaml);
+          Total: timelineUsage.input_tokens + timelineUsage.output_tokens,
+          USD: timelineUsage.estimated_usd } : undefined, trialYaml);
       return NextResponse.json({ ...report, analysis_artifact, report_status: "saved", report_pointer });
     }
     if (typeof data.ego === "string" &&

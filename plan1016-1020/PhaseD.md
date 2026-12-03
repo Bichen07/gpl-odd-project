@@ -11,7 +11,7 @@
 
 ## What you need to check
 
-Start with the [lab approval command](../README.md#option-a--development-mode-default-laptop-workflow), then open [Batch 8](http://127.0.0.1:13000/batch/8). Load **Case Study 3 · Archived demo**, select only C0 Trial 8026, and pause in **Time** mode.
+Start with the [lab approval command](../README.md#option-a--development-mode-default-laptop-workflow), then open [Batch 8](http://127.0.0.1:13000/batch/8). Open **Saves → Payload saves → lab_casestudy3-3.zip**, choose `3_cluster_s=0.8032`, select only C0 Trial 8026, and pause in **Time** mode.
 
 | Ask | Expected result |
 | --- | --- |

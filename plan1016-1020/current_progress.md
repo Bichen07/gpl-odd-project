@@ -47,7 +47,7 @@ Open [Batch 8](http://127.0.0.1:13000/batch/8). These four checks need no API ke
 | Check | What to do | What you should see |
 | --- | --- | --- |
 | Cross-scenario | [Batch 8 cross-scenario](http://127.0.0.1:13000/batch/8?section=cross-scenario) | Two populations, disjoint speeds, `no_common_speed_support`. No combined boundary. |
-| Replayer | Saves → **Case Study 3 · Archived demo** → **C0: Pass First Safe** → 9.70 s | CuttingIn card: 4.45 m, 2.25 s, `derived`. Wait for motion before Play. |
+| Replayer | Saves → **lab_casestudy3-3.zip** → `3_cluster_s=0.8032` → **C0: Pass First Safe** → 9.70 s | CuttingIn card: 4.45 m, 2.25 s, `derived`. Wait for motion before Play. |
 | Question | Right-click → **Ask about this moment** → `What was the selected actor doing here?` | Project evidence, Trial 8026, and a limit that detection is unknown. |
 | Jump | Only Trial 8026 selected, paused, `Jump to 9.70 s` | Cancel does nothing. Confirm moves the clock to 9.700 s. `9.71 s` has no marker. |
 
@@ -55,7 +55,7 @@ Open [Batch 8](http://127.0.0.1:13000/batch/8). These four checks need no API ke
 
 | Data | Location |
 | --- | --- |
-| Archived demo | Case Study 3 analysis and `data/paper_casestudies/case3/trajectories-249.zip`. Pins `3_cluster_s=0.8032`, clustering entry 415. |
+| Case Study 3 archive | Research inputs under `data/paper_casestudies/case3/`. The verified motion ZIP still serves eligible Payload saves. |
 | Payload saves | Document 208 is `lab_casestudy3-3.zip`. Document 210 is its uniqueness cache. **Manage saves** shows the cache. |
 | Trial evidence | `results/batch8/<run>/clusterN/`. `raw/` is motion, `processed/` is deterministic evidence, `output/` is generated explanation. |
 | Accepted card | `results/batch8/6_cluster_s=0.5947/cluster1/trial_12152/processed/capability.yaml` |

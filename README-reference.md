@@ -239,10 +239,10 @@ On your laptop, use the same SSH tunnel and open **[http://127.0.0.1:13000](http
    With all three Batch 8 analysis folders present, expect `Phase-B annotations written: 15`. The script uses existing `action.yaml` files under `results/batch8/` and updates the run manifests. The Replayer reads these local files through the Dashboard, so this check works without a separate Analyzer server or LLM key. The saved-analysis picker still uses the configured Payload service.
 
 2. Start the Dashboard and laptop SSH tunnel using **Option A** above. Open [Batch 8 on your laptop](http://127.0.0.1:13000/batch/8).
-3. In **Saves**, click **Case Study 3 · Archived demo**. It loads the read-only archive and selects `3_cluster_s=0.8032`. Then select **Clustering → Medoid → C0: Pass First Safe**.
+3. Open **Saves → Payload saves → lab_casestudy3-3.zip**. In Clustering, choose `3_cluster_s=0.8032`, then select **Medoid → C0: Pass First Safe**.
 4. In **Replayer**, hover over the timeline dots and select **9.70 s**. The vehicle cards identify each visible medoid vehicle and show its current annotated behaviour. Click CuttingIn’s card to inspect its evidence. **Vehicle cards** toggles the overlays, and **Cluster summary** restores the original text box. Scroll over the canvas to zoom.
 
-**Payload saves** lists uploaded files separately. Open the original filename. The picker uses a matching uniqueness cache when available and retries the original if it cannot read that cache. **Manage saves** exposes cache files and delete controls. **Done** returns to the compact list. The archived demo row replaces the former `lab_casestudy3.fixture.zip` shortcut. Use the archived demo for the fixed C0 replay walkthrough. See [Phase B verification](plan1016-1020/PhaseB.md).
+**Payload saves** lists uploaded files separately. Open the original filename. The picker uses a matching uniqueness cache when available and retries the original if it cannot read that cache. **Manage saves** exposes cache files and delete controls. **Done** returns to the compact list. See [Phase B verification](plan1016-1020/PhaseB.md).
 
 ---
 

@@ -680,6 +680,7 @@ class MapPlotter:
         max_road_labels: int = 5,
         view_rotation_deg: Optional[float] = None,
         view_rotation_center: Optional[Tuple[float, float]] = None,
+        mark_reference_crossing: bool = False,
     ) -> None:
         """Single render path for empty-map overviews and agent snapshots.
 
@@ -693,6 +694,9 @@ class MapPlotter:
         Visual defaults: off-road ``non_accessible`` fills only (no on-road
         gray lane slabs). Red OpenDRIVE reference lines are optional; start
         arrows stay off unless ``draw_ref_arrows`` is enabled.
+        ``mark_reference_crossing`` thickens that geometric centerline, adds a
+        side arrow for each legal direction, and fills the part of a vehicle
+        rectangle that lies across the line.
         """
         fig = self._begin_figure(output_px, white_border_frac)
         if (
@@ -751,6 +755,7 @@ class MapPlotter:
             fill_lane_polygons=fill_lane_polygons,
             draw_ref_lines=draw_ref_lines,
             draw_ref_arrows=draw_ref_arrows,
+            ref_emphasis=mark_reference_crossing,
         )
         if draw_labels:
             self._plot_text_labels(
@@ -784,6 +789,7 @@ class MapPlotter:
                 ego_id=ego_id,
                 heading_in_degrees=heading_in_degrees,
                 typography=typography,
+                map_csv_path=map_csv_path if mark_reference_crossing else None,
             )
         if view_bounds is not None:
             xmin, xmax, ymin, ymax = view_bounds
@@ -978,6 +984,7 @@ class MapPlotter:
         fill_lane_polygons: bool = False,
         draw_ref_lines: bool = False,
         draw_ref_arrows: bool = False,
+        ref_emphasis: bool = False,
     ) -> None:
         del lane_section_dots_coords  # unused in xosc_gen default
 
@@ -1042,16 +1049,30 @@ class MapPlotter:
                         )
 
         if draw_ref_lines:
+            line_width = 3.2 if ref_emphasis else 2.0
+            line_z = 13 if ref_emphasis else 4
             for lane_info in all_lanes_info:
                 if highlighting_active and lane_info["road_id"] not in highlight_road_ids:
                     continue
                 if lane_info["type"] == "ref" and len(lane_info["x"]) > 0:
+                    if ref_emphasis:
+                        plt.plot(
+                            lane_info["x"],
+                            lane_info["y"],
+                            linewidth=5.6,
+                            color="white",
+                            solid_capstyle="round",
+                            solid_joinstyle="round",
+                            zorder=line_z - 1,
+                        )
                     plt.plot(
                         lane_info["x"],
                         lane_info["y"],
-                        linewidth=2.0,
+                        linewidth=line_width,
                         color="#BB5555",
-                        zorder=4,
+                        solid_capstyle="round",
+                        solid_joinstyle="round",
+                        zorder=line_z,
                     )
 
         # Optional on-road gray fills (disabled by default — looks like blocks on
@@ -1340,6 +1361,7 @@ class MapPlotter:
         ego_id: Optional[int] = None,
         heading_in_degrees: bool = True,
         typography: BevTypography = DEFAULT_BEV_TYPOGRAPHY,
+        map_csv_path: Optional[str] = None,
     ) -> List[str]:
         try:
             with open(metadata_yaml_path, "r") as f:
@@ -1380,6 +1402,16 @@ class MapPlotter:
             alpha=0.9,
         )
         legend_lines: List[str] = []
+        ref_polylines = None
+        if map_csv_path:
+            try:
+                from reference_line import load_reference_polylines
+
+                ref_polylines = load_reference_polylines(map_csv_path)
+            except OSError:
+                ref_polylines = None
+        ref_poses: List[Tuple[float, float, Optional[int]]] = []
+        crossed = False
 
         for agent_state in agents_to_plot:
             try:
@@ -1423,6 +1455,31 @@ class MapPlotter:
                     zorder=10,
                 )
                 ax.add_patch(poly)
+
+                road_raw = agent_state.get("road_id", agent_state.get("roadId"))
+                try:
+                    road_for_ref: Optional[int] = int(road_raw) if road_raw is not None else None
+                except (TypeError, ValueError):
+                    road_for_ref = None
+                ref_poses.append((center_x, center_y, road_for_ref))
+                if ref_polylines:
+                    from reference_line import other_side_rings
+
+                    for ring in other_side_rings(
+                        verts, center_x, center_y, road_for_ref, ref_polylines
+                    ):
+                        crossed = True
+                        ax.add_patch(
+                            mpatches.Polygon(
+                                ring,
+                                closed=True,
+                                facecolor="#E91E63",
+                                edgecolor="#AD1457",
+                                linewidth=0.6,
+                                alpha=0.92,
+                                zorder=11,
+                            )
+                        )
 
                 along_x = math.cos(math.radians(heading_val))
                 along_y = math.sin(math.radians(heading_val))
@@ -1470,7 +1527,56 @@ class MapPlotter:
                 print(f"Warning: Skipping agent row: {e}")
 
         legend_lines.sort(key=lambda s: int(s.split(":")[1].split()[0]))
+        if ref_polylines and ref_poses:
+            self._draw_reference_guides(ref_poses, ref_polylines, typography)
+        if crossed:
+            legend_lines.append("pink = body across the reference line")
         return legend_lines
+
+    def _draw_reference_guides(
+        self,
+        poses: List[Tuple[float, float, Optional[int]]],
+        polylines,
+        typography: BevTypography,
+    ) -> None:
+        """Legal-direction arrow on each side of the geometric centerline."""
+        from reference_line import reference_station
+
+        hit = reference_station(poses, polylines)
+        if hit is None:
+            return
+        rad = math.radians(hit.tangent_deg)
+        ux, uy = math.cos(rad), math.sin(rad)
+        nx, ny = -uy, ux
+        ax = plt.gca()
+        length = 2.2
+        # Sit outside the vehicle boxes and the long speed arrows, which run
+        # within about 2 m of the line.
+        lateral = 3.6
+        for side, direction in ((-1.0, 1.0), (1.0, -1.0)):
+            cx = hit.foot_x + side * lateral * nx
+            cy = hit.foot_y + side * lateral * ny
+            ax.annotate(
+                "",
+                xy=(cx + direction * ux * length / 2.0, cy + direction * uy * length / 2.0),
+                xytext=(cx - direction * ux * length / 2.0, cy - direction * uy * length / 2.0),
+                arrowprops=dict(
+                    arrowstyle="-|>", color="#1B4F72", lw=1.5, mutation_scale=11
+                ),
+                zorder=15,
+            )
+        plt.text(
+            hit.foot_x - nx * lateral - ux * 1.8,
+            hit.foot_y - ny * lateral - uy * 1.8,
+            "reference",
+            fontsize=max(7.0, typography.lane_label_size * 0.85),
+            color="#7A2E2E",
+            ha="center",
+            va="center",
+            bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="#BB5555", alpha=0.9),
+            zorder=16,
+            clip_on=True,
+        )
 
     def _finalize_and_save_plot(
         self,

@@ -4,6 +4,7 @@ import { isResultEgo } from "@/app/_shared/utils/analysisState";
 import { readCollisionTrialIds, readScopedTrialIds } from "./store";
 import { assessmentArchiveScope } from "../trial-assessment/archiveIdentity";
 import { readSavedAssessment } from "../trial-assessment/savedAssessment";
+import { readPublishedTrialView } from "../trial-assessment/selectedAnalysis";
 
 export const runtime = "nodejs";
 
@@ -26,7 +27,14 @@ export async function GET(request: NextRequest) {
   const scope = archive && run ? { batch: batchId, ego: egoName, run, archive: archive.sha256, clustering: archive.clusteringSha256 } : null;
   const trialIds = archive && scope
     ? readScopedTrialIds(repository, scope)
-      .filter((id) => Object.hasOwn(archive.labels, id) && readSavedAssessment(repository, { ...scope, trial: id }))
+      .filter((id) => {
+        if (!Object.hasOwn(archive.labels, id)) return false;
+        const identity = { ...scope, trial: id };
+        // The YAML is the saved result. A later clock correction changes its hash
+        // and must not drop an insufficient_evidence or assigned review.
+        return Boolean(readSavedAssessment(repository, identity)
+          || readPublishedTrialView(repository, identity)?.liability_review);
+      })
     : run ? [] : readCollisionTrialIds(repository, batchId, egoName);
   return NextResponse.json({
     batch_id: batchId,

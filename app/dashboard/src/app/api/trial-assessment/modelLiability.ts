@@ -208,7 +208,8 @@ export function validateCombinedLiability(output: unknown, evidence: ReturnType<
   }
   return {
     ...common, status: "assigned" as const, shares: parsedShares, roles,
-    allocation: { id: row.id, item: row.item, page: row.page, url: `${PDF_COPY}#page=${row.page}` },
+    allocation: { id: row.id, item: row.item, page: row.page, text: row.text, statute: row.statute,
+      url: `${PDF_COPY}#page=${row.page}` },
   };
 }
 

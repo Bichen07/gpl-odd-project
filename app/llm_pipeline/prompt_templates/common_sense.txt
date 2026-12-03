@@ -24,6 +24,8 @@ Ahead then behind means Ego passed. Do not confuse this bin with the body gap.
 
 **Heading vs road.** Nose heading minus the local road tangent. 0° means the nose is parallel to the road. Positive is nose to road-left. This is not the azimuth to another vehicle. Do not read severity from the angle alone; the line also gives `lateral_speed`.
 
+**Reference line.** The OpenDRIVE geometric centerline. A stamp writes it only when part of a vehicle rectangle is on the other side of that line. It gives the center's side and distance, the share of the rectangle on the other side, and whether the heading matches that side. Right of the line travels with the line; left of the line travels against it. When the trajectory has no length or width, the rectangle is the default 2.0×4.5 m and the line says "default". Within about 1 m of the line, `lane_id` is an esmini snap; use the center's side. This line is not a painted marking. On the BEV the same fact is the pink part of the vehicle box.
+
 **Δheading.** Change in nose yaw. Positive is left, negative is right.
 
 **Times in the pack.** `peak_t` is closest approach or collision. `relevance_t` is when the named vehicle enters the conflict window. `brake_t` is the onset of the hard brake or the sustained decelerate in the action log. Stamps run from 15 s before the peak through 8 s after it.
@@ -41,11 +43,10 @@ Ahead then behind means Ego passed. Do not confuse this bin with the body gap.
   - `unclear`: the arrows, the speeds, and the position line do not settle it.
 - `bearing_sector` is the azimuth bin, filled by the pipeline.
 
-**BEV.** A single-trial frame is one panel, Ego-centered, cropped to the named vehicle's center distance plus 2 m, heading up from the trial's initial yaw. That crop follows the named vehicle. A pair frame is two panels at the same clock, one scale (the larger center distance plus 2 m). If the image and the text disagree, use the text and say so in `open_questions`.
+**BEV.** A single-trial frame is one panel, Ego-centered, cropped to the named vehicle's center distance plus 2 m, heading up from the trial's initial yaw. That crop follows the named vehicle. A pair frame is two panels at the same clock, one scale (the larger center distance plus 2 m). The thick red stroke labeled "reference" is the geometric centerline. Pink fill on a vehicle box is the part of that box on the other side of this line; the corner legend says "pink = body across the reference line." Pink sits against the red stroke, so it can look red. It is body, not a second line and not a painted marking. A box with no pink is entirely on one side. The two small dark arrows, one on each side of the stroke, show that side's travel direction. The context line gives the center's side, the distance, and the share of the body. If the pink area and that share disagree, use the text and say so in `open_questions`.
 
 **Stamp reading.**
 - A secondary-agent clause (name, speed, clearance, position) is a fact, not a pre-assigned cause.
-- Ego eases a decelerate while the named vehicle is still close, before the peak: the why says the brake ended early.
 - After an agent is already behind and nobody else is ahead, an accelerate or a turn has no why.
 
 **Resolution (factor this, nothing else)**

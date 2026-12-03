@@ -12,9 +12,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-# Conflict / timeline fields that are absolute esmini seconds before clip rebase.
-_TIME_KEYS = ("peak_t", "relevance_t", "brake_t")
-
 
 def _cluster_paths():
     """Lazy import analyzer ``cluster_paths`` (nested-then-flat resolve)."""
@@ -220,16 +217,17 @@ def rebase_seconds(value: Any, clip_start: float) -> Any:
 
 
 def rebase_conflict_pack(pack: Dict[str, Any], clip_start: float) -> Dict[str, Any]:
-    """Return a copy of conflict pack with timing fields on the Payload clip clock."""
+    """Label a conflict pack as already on the trajectory clock.
+
+    ``peak_t``, ``relevance_t``, ``brake_t``, and ``impact.t`` are read from
+    the snapshots and ``action.yaml``. Those files use the same clock as
+    ``trajectory.csv``, which already starts at 0. ``clip_start`` is the cut
+    in the esmini log; ``write_clip_time`` records it. It is not subtracted
+    from these fields.
+    """
+    float(clip_start)
     out = dict(pack)
-    for key in _TIME_KEYS:
-        if key in out:
-            out[key] = rebase_seconds(out.get(key), clip_start)
-    if isinstance(out.get("impact"), dict) and "t" in out["impact"]:
-        impact = dict(out["impact"])
-        impact["t"] = rebase_seconds(impact.get("t"), clip_start)
-        out["impact"] = impact
-    out["clip_start_esmini_s"] = round(float(clip_start), 3)
+    out["clip_start_esmini_s"] = 0.0
     out["time_origin"] = "payload_observation_clip"
     return out
 

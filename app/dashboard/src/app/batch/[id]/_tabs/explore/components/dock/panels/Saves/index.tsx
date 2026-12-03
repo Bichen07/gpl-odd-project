@@ -32,7 +32,6 @@ import {
   AnalysisProgress,
   ClusteringTask,
   ClusteringResult,
-  type TrajectoryAnalysisResponse,
   getAnalysisProgress,
   getTrajectoryAnalysis,
 } from "@/app/_shared/graphql/queries/clustering";
@@ -41,7 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../../../redux/hooks";
 import { batchSlice } from "../../../../redux/slices/batch";
 import JSZip from "jszip";
-import { archivedCaseStudyHeatmapUrl, CASE_STUDY_3, readSavedAnalysisArchive } from "@/app/_shared/utils/savedAnalysisArchive";
+import { CASE_STUDY_3, readSavedAnalysisArchive } from "@/app/_shared/utils/savedAnalysisArchive";
 import LZString from "lz-string";
 import {
   ensureTrajectoryAnalysisUniqueness,
@@ -86,11 +85,8 @@ export default function Saves(props: Props) {
     new Set(),
   );
   const [deletingSaves, setDeletingSaves] = useState(false);
-  const localCaseName = CASE_STUDY_3.title;
-  const hasArchivedDemo = String(batchId) === CASE_STUDY_3.batchId;
-  const archivedDemoId = "archive:case-study-3";
   const payloadSaves = (saveItems ?? []).filter(
-    (item) => !hasArchivedDemo || item.filename !== CASE_STUDY_3.legacyFixture,
+    (item) => batchId !== CASE_STUDY_3.batchId || item.filename !== CASE_STUDY_3.legacyFixture,
   );
   const cacheNames = new Set(payloadSaves
     .filter((item) => !isUniquenessDerivativeFilename(item.filename))
@@ -98,38 +94,6 @@ export default function Saves(props: Props) {
   const pairedCaches = payloadSaves.filter((item) =>
     isUniquenessDerivativeFilename(item.filename) && cacheNames.has((item.filename ?? "").toLowerCase()));
 
-  const loadLocalCase = async () => {
-    setLoadingFilename(localCaseName);
-    try {
-      const read = async (file: string) => {
-        const response = await fetch(`/api/local-case-study-3?file=${file}`);
-        if (!response.ok) {
-          const data = await response.json().catch(() => null);
-          throw new Error(data?.error ?? `Could not read local ${file} (HTTP ${response.status}).`);
-        }
-        return response;
-      };
-      const [archive, clustering] = await Promise.all([read("analysis"), read("clustering")]);
-      const { analysis } = await readSavedAnalysisArchive(await archive.arrayBuffer(), "casestudy3.zip");
-      const ego = analysis.ITRI;
-      if (!ego?.mfpca?.full) throw new Error("The local archive has no ITRI full-trajectory analysis.");
-      ego.trajectoriesFileinfo = { url: CASE_STUDY_3.motionUrl };
-      ego.heatmapFileinfo = null;
-      const payloadBase = process.env.NEXT_PUBLIC_PAYLOAD_API_ADDRESS ?? "";
-      const fullHeatmaps: TrajectoryAnalysisResponse["fullHeatmaps"] = ego.fullHeatmaps ?? [];
-      ego.fullHeatmaps = fullHeatmaps.map((image) => image.url
-        ? { ...image, url: archivedCaseStudyHeatmapUrl(image.url, payloadBase) }
-        : image);
-      ego.mfpca.full.clustering = [await clustering.json()];
-      dispatch(batchSlice.actions.setTrajectoryAnalysis(ensureTrajectoryAnalysisUniqueness(analysis).analysis));
-      dispatch(batchSlice.actions.selectSavedClustering({ ITRI: { durationMode: "full", clusteringIndex: 0 } }));
-      setActiveSaveId(archivedDemoId);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not load local Case Study 3.");
-    } finally {
-      setLoadingFilename(null);
-    }
-  };
   /** Prevent double auto-save of the same raw→uniqueness pair (Strict Mode / re-clicks). */
   const autoSavingUniquenessRef = useRef<Set<string>>(new Set());
 
@@ -419,21 +383,6 @@ export default function Saves(props: Props) {
             </Stack>
           )}
           <Stack sx={{ mb: 2, width: "100%" }} rowGap={1}>
-            {hasArchivedDemo && (
-              <Stack component={Paper} variant="outlined" sx={{ p: 1, alignItems: "flex-start" }}>
-                <LoadingButton variant={activeSaveId === archivedDemoId ? "contained" : "text"} size="small"
-                  loading={loadingFilename === localCaseName}
-                  disabled={loadingFilename != null}
-                  aria-pressed={activeSaveId === archivedDemoId}
-                  sx={{ textTransform: "none" }}
-                  onClick={() => void loadLocalCase()}>
-                  {localCaseName}
-                </LoadingButton>
-                <Typography variant="caption" color="text.secondary">
-                  Read-only · Fixed demo clustering
-                </Typography>
-              </Stack>
-            )}
             <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
               <Typography variant="subtitle2">Payload saves</Typography>
               {payloadSaves.length > 0 && (
@@ -546,7 +495,7 @@ export default function Saves(props: Props) {
                 } catch (err) {
                   setLoadingFilename(null);
                   const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-                  toast.error(`Failed to load selected saved file${status ? ` (HTTP ${status})` : ""}.${String(batchId) === "8" ? " Try Case Study 3 · Archived demo." : ""}`);
+                  toast.error(`Failed to load selected saved file${status ? ` (HTTP ${status})` : ""}.`);
                   console.error(err);
                 }
               };

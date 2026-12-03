@@ -290,6 +290,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const suppressDeselectRef = useRef(false);
   const clickGestureRef = useRef(false);
   const clickGestureTokenRef = useRef(0);
+  const ctrlRemovePendingRef = useRef(false);
   const pointOrderRef = useRef<string[]>([]);
   const highlightRolesRef = useRef(highlightRolesByTrialId);
   highlightRolesRef.current = highlightRolesByTrialId;
@@ -640,14 +641,33 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     plot.subscribe("select", ({ points }) => {
       const currentSelection = selectedTrialIdsRef.current;
       const isHighlight = currentSelection.by === "highlight";
-      const trialOrder = globalStorage.trialOrder[egoName] ?? [];
+      const trialOrder = pointOrderRef.current.length
+        ? pointOrderRef.current
+        : globalStorage.trialOrder[egoName] ?? [];
       const visible = new Set((filteredTrialIdsRef.current ?? []).map(String));
       const reported = points
         .map((index) => trialOrder[index])
         .filter((id): id is string => id != null && id !== "")
         .filter((id) => visible.size === 0 || visible.has(String(id)));
 
-      if (reported.length === 0 || clickGestureRef.current) return;
+      if (reported.length === 0) return;
+      if (ctrlRemovePendingRef.current) {
+        ctrlRemovePendingRef.current = false;
+        const roleIds = isHighlight ? Object.keys(highlightRolesRef.current) : [];
+        let merged = currentSelection.value.map(String);
+        for (const id of reported) {
+          merged = removeTrialId({ currentIds: merged, trialId: id, lockedRoleIds: roleIds });
+        }
+        const by = isHighlight ? "highlight" : currentSelection.by || "parameterSpace";
+        selectedTrialIdsRef.current = { by, value: merged };
+        dispatch(batchSlice.actions.setSelectedTrialIds({ by, value: merged }));
+        if (merged.length === 1) dispatch(batchSlice.actions.setSelectedTrialId(merged[0]));
+        else if (merged.length === 0) dispatch(batchSlice.actions.setSelectedTrialId(null));
+        dispatch(interactionSlice.actions.record(panelName + ".select"));
+        paintSelection(merged);
+        return;
+      }
+      if (clickGestureRef.current) return;
 
       // draw() re-selects and echoes select — ignore if already covered.
       const currentSet = new Set(currentSelection.value.map(String));
@@ -723,9 +743,12 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       ctrl: boolean;
     } | null = null;
 
+    const plotTrialOrder = () => pointOrderRef.current.length
+      ? pointOrderRef.current
+      : globalStorage.trialOrder[egoName] ?? [];
     const findNearestTrialId = (clientX: number, clientY: number) => {
       if (panCanvas == null || livePlotRef.current !== plot) return null;
-      const trialOrder = globalStorage.trialOrder[egoName] ?? [];
+      const trialOrder = plotTrialOrder();
       const rect = panCanvas.getBoundingClientRect();
       const localX = clientX - rect.left;
       const localY = clientY - rect.top;
@@ -749,6 +772,12 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
       }
       return bestIdx >= 0 ? String(trialOrder[bestIdx]) : null;
     };
+    const hoveredTrialId = () => {
+      const hovered = Number(plot.get?.("hoveredPoint"));
+      if (!Number.isInteger(hovered) || hovered < 0) return null;
+      const id = plotTrialOrder()[hovered];
+      return id != null && id !== "" ? String(id) : null;
+    };
 
     const paintSelection = (ids: string[]) => {
       const trialOrder = pointOrderRef.current.length
@@ -769,34 +798,50 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
 
     // Runs in the capture phase, before the plot turns the click into a lasso.
     const onSelectMouseDown = (event: globalThis.MouseEvent) => {
-      if (event.button !== 0) return;
+      const ctrl = event.ctrlKey || event.metaKey;
+      // Linux delivers Ctrl+left click as button 2. That gesture still removes.
+      if (event.button !== 0 && !(ctrl && event.button === 2)) return;
       ctrlHighlightGestureRef.current = selectedTrialIdsRef.current.by === "highlight";
-      ctrlHighlightDown = { x: event.clientX, y: event.clientY, ctrl: event.ctrlKey || event.metaKey };
+      ctrlMergeRef.current = ctrl;
+      ctrlHighlightDown = { x: event.clientX, y: event.clientY, ctrl };
     };
     const onSelectMouseUp = (event: globalThis.MouseEvent) => {
-      if (ctrlHighlightDown == null || event.button !== 0) {
+      if (ctrlHighlightDown == null) return;
+      const removeOnly = ctrlHighlightDown.ctrl || event.ctrlKey || event.metaKey;
+      if (event.button !== 0 && !(removeOnly && event.button === 2)) {
         ctrlHighlightDown = null;
         return;
       }
       const dx = event.clientX - ctrlHighlightDown.x;
       const dy = event.clientY - ctrlHighlightDown.y;
-      const removeOnly = ctrlHighlightDown.ctrl || event.ctrlKey || event.metaKey;
       const isClick = dx * dx + dy * dy < 36;
       ctrlHighlightDown = null;
       if (!isClick) return;
-      const trialId = findNearestTrialId(event.clientX, event.clientY);
-      if (trialId == null) return;
+      const trialId = hoveredTrialId() ?? findNearestTrialId(event.clientX, event.clientY);
+      if (trialId == null && !removeOnly) return;
       const gesture = ++clickGestureTokenRef.current;
       clickGestureRef.current = true;
+      ctrlRemovePendingRef.current = removeOnly && trialId == null;
+      if (trialId == null) {
+        setTimeout(() => {
+          if (clickGestureTokenRef.current !== gesture) return;
+          ctrlHighlightGestureRef.current = false;
+          clickGestureRef.current = false;
+          ctrlRemovePendingRef.current = false;
+        }, 400);
+        return;
+      }
       const current = selectedTrialIdsRef.current;
       const isHighlight = current.by === "highlight";
       const roleIds = isHighlight ? Object.keys(highlightRolesRef.current) : [];
       const merged = removeOnly
         ? removeTrialId({ currentIds: current.value, trialId, lockedRoleIds: roleIds })
         : addTrialIds({ currentIds: current.value, reportedIds: [trialId], lockedRoleIds: roleIds });
+      const by = isHighlight ? "highlight" : current.by || "parameterSpace";
+      selectedTrialIdsRef.current = { by, value: merged };
       dispatch(
         batchSlice.actions.setSelectedTrialIds({
-          by: isHighlight ? "highlight" : current.by || "parameterSpace",
+          by,
           value: merged,
         }),
       );

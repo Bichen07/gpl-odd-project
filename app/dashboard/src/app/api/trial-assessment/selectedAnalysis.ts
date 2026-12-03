@@ -8,6 +8,7 @@ import { runSourceDir } from "../_lib/runArtifactPaths";
 import { readClusteringSnapshot, snapshotTrialLabels } from "../_lib/clusteringSnapshot";
 import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import { readEvidenceFile } from "../_lib/trialEvidenceFiles";
+import { allocationIndex } from "./allocationIndex";
 export type SelectedAnalysisIdentity = { batch: string; ego: string; run: string; trial: string; archive: string; clustering: string };
 
 type LegacyAnalysis = {
@@ -178,8 +179,10 @@ export function readPublishedTrialView(repository: string, identity: SelectedAna
     const item = liability?.allocation?.item;
     const page = liability?.allocation?.page;
     const rowId = liability?.allocation?.id;
+    const indexRow = typeof rowId === "string" ? allocationIndex().rows.find((row) => row.id === rowId) : undefined;
     const allocation = assigned && typeof item === "string" && Number.isInteger(page)
       ? { ...(typeof rowId === "string" ? { id: rowId } : {}), item, page: page as number,
+          ...(indexRow ? { text: indexRow.text, statute: indexRow.statute } : {}),
           url: `https://www.rootlaw.com.tw/Attach/L-Doc/B040040001005200-1080412-6000-001.pdf#page=${page}` }
       : undefined;
     return {
@@ -272,6 +275,68 @@ const liabilityNote: Record<string, string> = {
 };
 const provenanceLine = /^( *)# (?:model|code|mixed)/;
 
+function tokenUsageBlock(tokens: Record<string, number>) {
+  const prompt = Number(tokens.Prompt) || 0;
+  const completion = Number(tokens.Completion) || 0;
+  const usage: Record<string, number> = {
+    Prompt: prompt,
+    Completion: completion,
+    Total: Number(tokens.Total) || prompt + completion,
+  };
+  const usd = tokens.USD;
+  if (typeof usd === "number" && Number.isFinite(usd)) usage.USD = Number(usd.toFixed(6));
+  return stringify({ llm_meta: { token_usage: usage } }, { indentSeq: false, aliasDuplicateObjects: false }).trimEnd() + "\n";
+}
+
+const yamlOptions = { indentSeq: false, aliasDuplicateObjects: false };
+
+function replaceMapValue(yaml: string, key: string, block: string) {
+  const doc = parseDocument(yaml);
+  if (!isMap(doc.contents)) return yaml;
+  const item = doc.contents.items.find((entry) => isScalar(entry.key) && entry.key.value === key);
+  if (item?.key.range && item.value && "range" in item.value && item.value.range) {
+    const tail = yaml.slice(item.value.range[1]).replace(/^\n/, "");
+    return yaml.slice(0, item.key.range[0]) + block + tail;
+  }
+  const liability = doc.contents.items.find((entry) => isScalar(entry.key) && entry.key.value === "liability_analysis");
+  if (liability?.key.range) return yaml.slice(0, liability.key.range[0]) + block + yaml.slice(liability.key.range[0]);
+  return (yaml.endsWith("\n") ? yaml : `${yaml}\n`) + block;
+}
+
+function replaceMeasuredClock(yaml: string, trialYaml?: string) {
+  if (!trialYaml) return yaml;
+  const fresh = parse(trialYaml) as { conflict_metrics?: unknown; clip_start_esmini_s?: unknown; time_origin?: unknown } | null;
+  if (!fresh || typeof fresh !== "object") return yaml;
+  let out = yaml;
+  if ("conflict_metrics" in fresh) {
+    out = replaceMapValue(out, "conflict_metrics", stringify({ conflict_metrics: fresh.conflict_metrics }, yamlOptions).trimEnd() + "\n");
+  }
+  if ("clip_start_esmini_s" in fresh) {
+    out = replaceMapValue(out, "clip_start_esmini_s", stringify({ clip_start_esmini_s: fresh.clip_start_esmini_s }, yamlOptions).trimEnd() + "\n");
+  }
+  if ("time_origin" in fresh) {
+    out = replaceMapValue(out, "time_origin", stringify({ time_origin: fresh.time_origin }, yamlOptions).trimEnd() + "\n");
+  }
+  return out;
+}
+
+function replaceTokenUsage(yaml: string, tokens?: Record<string, number>) {
+  if (!tokens) return yaml;
+  const doc = parseDocument(yaml);
+  if (!isMap(doc.contents)) return yaml;
+  const block = tokenUsageBlock(tokens);
+  const meta = doc.contents.items.find((item) => isScalar(item.key) && item.key.value === "llm_meta");
+  if (meta?.key.range && meta.value && "range" in meta.value && meta.value.range) {
+    const tail = yaml.slice(meta.value.range[1]).replace(/^\n/, "");
+    return yaml.slice(0, meta.key.range[0]) + block + tail;
+  }
+  const liability = doc.contents.items.find((item) => isScalar(item.key) && item.key.value === "liability_analysis");
+  if (liability?.key.range) {
+    return yaml.slice(0, liability.key.range[0]) + block + yaml.slice(liability.key.range[0]);
+  }
+  return (yaml.endsWith("\n") ? yaml : `${yaml}\n`) + block;
+}
+
 export function annotateTrialYaml(yaml: string) {
   const out: string[] = [];
   let inLiability = false;
@@ -300,13 +365,15 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
     candidate_validation: liability.candidate_validation, shares: liability.shares,
     ...(allocation ? { allocation: { id: allocation.id, item: allocation.item, page: allocation.page } } : {}),
   } : { status: "invalid_response" };
-  const options = { indentSeq: false, aliasDuplicateObjects: false };
+  const options = yamlOptions;
   const appendix = stringify({ liability_analysis: section }, options);
   if (sameTrial && !prior.schema_version && isMap(previous?.contents)) {
-    const last = previous.contents.items.at(-1);
-    if (!prior.liability_analysis) return annotateTrialYaml(previousYaml!.endsWith("\n") ? previousYaml + appendix : previousYaml + "\n" + appendix);
+    const source = replaceMeasuredClock(replaceTokenUsage(previousYaml!, tokens), trialYaml);
+    const sourceDoc = parseDocument(source);
+    const last = isMap(sourceDoc.contents) ? sourceDoc.contents.items.at(-1) : undefined;
+    if (!prior.liability_analysis) return annotateTrialYaml(source.endsWith("\n") ? source + appendix : source + "\n" + appendix);
     if (isScalar(last?.key) && last.key.value === "liability_analysis" && last.key.range) {
-      return annotateTrialYaml(previousYaml!.slice(0, last.key.range[0]) + appendix);
+      return annotateTrialYaml(source.slice(0, last.key.range[0]) + appendix);
     }
     throw new Error("Expected the liability section at the end of the preserved trial document");
   }
@@ -315,11 +382,14 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
     if (String(core?.trial_id) !== analysis.trial_id || Object.hasOwn(core, "liability_analysis")) {
       throw new Error("Unexpected single-trial YAML from Analyzer");
     }
-    return annotateTrialYaml(trialYaml + appendix);
+    return annotateTrialYaml(replaceTokenUsage(trialYaml, tokens) + appendix);
   }
   const interpretation = analysis.single_trial_interpretation ?? analysis;
-  const metrics = (sameTrial ? prior.conflict_metrics : undefined) ?? analysis.conflict_metrics ?? null;
-  const bearing = metrics?.impact?.bearing_sector;
+  const fresh = trialYaml ? parse(trialYaml) as { conflict_metrics?: unknown; clip_start_esmini_s?: unknown; time_origin?: unknown } | null : null;
+  const metrics = (fresh && typeof fresh === "object" && "conflict_metrics" in fresh ? fresh.conflict_metrics : undefined)
+    ?? analysis.conflict_metrics ?? (sameTrial ? prior.conflict_metrics : undefined) ?? null;
+  const measured = metrics && typeof metrics === "object" ? metrics as { impact?: { bearing_sector?: unknown }; clip_start_esmini_s?: unknown; time_origin?: unknown } : null;
+  const bearing = measured?.impact?.bearing_sector;
   const core = {
     agent_interactions: interpretation.agent_interactions ?? [],
     decision_timeline: interpretation.decision_timeline ?? analysis.decision_timeline,
@@ -332,9 +402,16 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
     outcome: (sameTrial ? prior.outcome : undefined) ?? analysis.outcome ?? (
       analysis.contact_status === "verified" ? "collision" : "unknown"
     ),
-    clip_start_esmini_s: (sameTrial ? prior.clip_start_esmini_s : undefined) ?? metrics?.clip_start_esmini_s ?? null,
-    time_origin: (sameTrial ? prior.time_origin : undefined) ?? metrics?.time_origin ?? "selected_replay",
-    llm_meta: tokens ? { token_usage: tokens } : sameTrial ? prior.llm_meta : undefined,
+    clip_start_esmini_s: (fresh && typeof fresh === "object" && "clip_start_esmini_s" in fresh ? fresh.clip_start_esmini_s : undefined)
+      ?? (sameTrial ? prior.clip_start_esmini_s : undefined) ?? measured?.clip_start_esmini_s ?? null,
+    time_origin: (fresh && typeof fresh === "object" && fresh.time_origin ? fresh.time_origin : undefined)
+      ?? (sameTrial ? prior.time_origin : undefined) ?? measured?.time_origin ?? "selected_replay",
+    llm_meta: tokens ? { token_usage: {
+      Prompt: Number(tokens.Prompt) || 0,
+      Completion: Number(tokens.Completion) || 0,
+      Total: Number(tokens.Total) || (Number(tokens.Prompt) || 0) + (Number(tokens.Completion) || 0),
+      ...(typeof tokens.USD === "number" && Number.isFinite(tokens.USD) ? { USD: Number(tokens.USD.toFixed(6)) } : {}),
+    } } : sameTrial ? prior.llm_meta : undefined,
   };
   return annotateTrialYaml(stringify(core, options) + appendix);
 }

@@ -2,8 +2,6 @@ import JSZip from "jszip";
 
 export const CASE_STUDY_3 = {
   batchId: "8",
-  title: "Case Study 3 · Archived demo",
-  run: "3_cluster_s=0.8032",
   legacyFixture: "lab_casestudy3.fixture.zip",
   motionUrl: "/api/local-case-study-3?file=motion",
   motionSha256: "83c3f04321c5a842476283c65805108170103ea0a9c42704bad60f5bfbb8a6ac",
@@ -21,21 +19,6 @@ export function verifiedCaseStudyMotion(
     String(motion.id) === "22249" &&
     motion.url === "https://gpl-odd-payloadcms.chiu41.com/api/documents/file/trajectories-249.zip"
     ? CASE_STUDY_3.motionUrl : null;
-}
-
-export function archivedCaseStudyHeatmapUrl(url: string, payloadBase: string): string {
-  try {
-    const source = new URL(url);
-    const payload = new URL(payloadBase);
-    if (source.origin === "https://gpl-odd-payloadcms.chiu41.com" &&
-        /^\/api\/documents\/file\/ITRI_[\w-]+_time_fullheatmap[\w-]*\.png$/.test(source.pathname) &&
-        !source.search && !source.hash && ["http:", "https:"].includes(payload.protocol)) {
-      return new URL(source.pathname, payload.origin).href;
-    }
-  } catch {
-    return url;
-  }
-  return url;
 }
 
 export async function readSavedAnalysisArchive(bytes: ArrayBuffer, filename: string) {

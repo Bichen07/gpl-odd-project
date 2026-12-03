@@ -2791,7 +2791,7 @@ const Replayer = () => {
           sx={{ p: 2, overflow: "hidden", flexShrink: 0, minHeight: 0, width: attributionWidth,
             boxSizing: "border-box", borderLeft: 1, borderColor: "divider",
             backgroundColor: "background.paper" }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, color: "#555555", flexShrink: 0 }}>Liability attribution</Typography>
+          <Typography sx={{ fontSize: 18, fontWeight: 600, color: "#333333", flexShrink: 0 }}>Liability attribution</Typography>
           {comparisonTrialId && batchId && matchingTrajectories.length <= 1 &&
             (comparisonTrajectory || (hasVerifiedAssessmentArchive && assessmentRun))
             ? <TrialAssessment key={`${batchId}:${assessmentEgo}:${assessmentRun}:${comparisonTrialId}`}
