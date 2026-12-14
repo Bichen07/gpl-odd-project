@@ -37,6 +37,7 @@ import {
 import { colorModes, ColorMode } from "../../../../../redux/slices/batch";
 import { useAppDispatch, useAppSelector } from "../../../../../redux/hooks";
 import createScatterplot from "regl-scatterplot";
+import { AvoidabilityMarkers, AvoidabilityToggle } from "../../../AvoidabilityHighlights";
 import { noiseColor } from "@/app/_shared/utils";
 import {
   CLUSTER_HIGHLIGHT_STYLE,
@@ -1393,6 +1394,10 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
                   return null;
                 }
               })}
+            {pointsDrawnEpoch > 0 && showPoints && (
+              <AvoidabilityMarkers egoName={egoName} order={globalStorage.trialOrder[egoName] ?? []}
+                filteredTrialIds={filteredTrialIds} scatterplot={scatterplot} />
+            )}
             {pointsDrawnEpoch > 0 &&
               traceMarkerIndices.map((traceMarkerIndex) => {
                 try {
@@ -1555,7 +1560,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             {"Axes"}
             <ArrowDropDownIcon />
           </ToggleButton>
-          <Tooltip
+          <Tooltip describeChild
             title={COLLISION_ASSESSED_STYLE.title}
           >
             <ToggleButton
@@ -1573,6 +1578,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
               {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
             </ToggleButton>
           </Tooltip>
+          <AvoidabilityToggle egoName={egoName} />
           {/* <Select */}
           {/*   sx={{ maxHeight: "35px", fontSize: 14 }} */}
           {/*   value={umapIndex} */}

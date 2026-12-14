@@ -42,6 +42,7 @@ import {
   TrajectoryAnalysisResponse,
 } from "@/app/_shared/graphql/queries/clustering";
 import createScatterplot from "regl-scatterplot";
+import { AvoidabilityMarkers, AvoidabilityToggle } from "../../../AvoidabilityHighlights";
 import Contour from "../Contour";
 import { noiseColor } from "@/app/_shared/utils";
 import {
@@ -1790,6 +1791,10 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
                     return null;
                   }
                 })}
+              {pointsDrawn && showPoints && (
+                <AvoidabilityMarkers egoName={egoName} order={globalStorage.trialOrder[egoName] ?? []}
+                  filteredTrialIds={filteredTrialIds} scatterplot={scatterplot} />
+              )}
               {pointsDrawn &&
                 traceMarkerIndices.map((traceMarkerIndex) => {
                   try {
@@ -1991,7 +1996,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             {/* <ScatterPlotIcon /> */}
             {`${!showPoints ? "Show" : "Hide"} FG`}
           </ToggleButton>
-          <Tooltip
+          <Tooltip describeChild
             title={COLLISION_ASSESSED_STYLE.title}
           >
             <ToggleButton
@@ -2009,6 +2014,7 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
               {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
             </ToggleButton>
           </Tooltip>
+          <AvoidabilityToggle egoName={egoName} />
           {/* <ToggleButton */}
           {/*   value="showing-polygons" */}
           {/*   size="small" */}

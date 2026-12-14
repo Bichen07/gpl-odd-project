@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { assessmentArchive } from "./archiveIdentity";
+import { assessmentArchive, recordingIndexes } from "./archiveIdentity";
 import { publishSelectedAnalysis, publishSelectedInputs, readPublishedTrialView, selectedTrialPack, validateMedoidTimeline, type SelectedAnalysis } from "./selectedAnalysis";
 import { RECORDS_DIR } from "../_lib/esminiTrajectory";
 import { readSavedAssessment } from "./savedAssessment";
@@ -18,10 +18,6 @@ import { assessmentRunForTrial, boundTrialInputs, COLLISION_EXPLANATION_RATES, e
 export const runtime = "nodejs";
 type Sample = [number, number, number, number];
 
-const recordingIndexes = {
-  "8": { file: "case3/casestudy3.zip", dataset: "dataset3", sha256: "bdd797072ddad6e81439cae15a5da519622c162acecbe45fd77dc85a15a24ad8" },
-  "9": { file: "case2/casestudy2.zip", dataset: "dataset2", sha256: "4be3288ae3ead91b110d994e606d6bc84158d9ca3f1f7a624ee6febb0a5b0565" },
-} as const;
 
 function parseActors(value: unknown): Record<string, Sample[]> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;

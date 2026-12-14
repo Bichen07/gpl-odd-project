@@ -317,7 +317,7 @@ const initialState: BatchState = {
   highlightRolesByTrialId: {},
   replayerTraceByCluster: {},
   replayerTraceTrialId: null,
-  showCollisionAssessed: true,
+  showCollisionAssessed: false,
   collisionAssessedTrialIds: [],
   freeformTrialIds: [],
   hoveredTrialId: null,
@@ -388,6 +388,10 @@ export const batchSlice = createSlice({
       state: BatchState,
       action: PayloadAction<typeof initialState.batch>
     ) => {
+      if (state.batch?.id !== action.payload?.id) {
+        state.showCollisionAssessed = false;
+        state.collisionAssessedTrialIds = [];
+      }
       state.batch = action.payload;
       state.egos = state.batch?.egos?.map((e) => e.name) ?? [];
     },
@@ -506,7 +510,6 @@ export const batchSlice = createSlice({
       state.filteredTrialIds = [];
       state.trajectoryAnalysis = action.payload;
       state.clusterAnalysisByEgo = null;
-      state.collisionAssessedTrialIds = [];
       state.replaySourceRevision += 1;
       state.clipPaused = true;
       state.clipTimeManualOverride = 0;
@@ -969,20 +972,14 @@ export const batchSlice = createSlice({
     ) => {
       state.showCollisionAssessed = action.payload;
     },
-    setCollisionAssessedTrialIds: (
+    mergeCollisionAssessedTrialIds: (
       state: BatchState,
-      action: PayloadAction<string[]>,
+      action: PayloadAction<{ batchId: string; trialIds: string[] }>,
     ) => {
-      state.collisionAssessedTrialIds = action.payload.filter((id) => /^\d{1,15}$/.test(id));
-    },
-    markCollisionAssessed: (
-      state: BatchState,
-      action: PayloadAction<string>,
-    ) => {
-      const id = String(action.payload);
-      if (id !== "" && !state.collisionAssessedTrialIds.includes(id)) {
-        state.collisionAssessedTrialIds.push(id);
-      }
+      const { batchId, trialIds } = action.payload;
+      if (String(state.batch?.id) !== batchId) return;
+      const validIds = trialIds.filter((id) => /^\d{1,15}$/.test(id));
+      state.collisionAssessedTrialIds = [...new Set([...state.collisionAssessedTrialIds, ...validIds])];
     },
     setSelectedClusteringResult: (
       state: BatchState,

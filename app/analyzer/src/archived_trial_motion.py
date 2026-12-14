@@ -2,9 +2,15 @@
 import hashlib
 from io import TextIOWrapper
 import json
+from pathlib import Path
 import re
 import sys
 from zipfile import ZipFile
+
+# Payload appends "-N" when an uploaded name collides, so esmini_9_906-1.dat is
+# not the recording esmini_9_906.csv. The materializer stores the unique index.
+_CSV_INDEX = Path(__file__).resolve().parents[3] / "simulation/ros/.cache/scenario_search/records/trial_csv_index_map.json"
+_csv_index = None
 
 
 def read_trial(stream, trial_id):
@@ -81,7 +87,7 @@ def load_actors(filename, digest, trial):
     }
 
 
-def load_recording(filename, digest, trial):
+def load_trial_index(filename, digest):
     with open(filename, "rb") as raw:
         fingerprint = hashlib.sha256()
         for chunk in iter(lambda: raw.read(1024 * 1024), b""):
@@ -93,16 +99,57 @@ def load_recording(filename, digest, trial):
             members = [name for name in archive.namelist() if name in {"sc1_please-1.json", "trajectories.json"}]
             if len(members) != 1:
                 raise ValueError("Expected one case study trial index")
-            row = json.loads(archive.read(members[0]))["ITRI"]["trials"].get(trial)
-    if not row or str(row.get("id")) != trial:
+            return json.loads(archive.read(members[0]))["ITRI"]["trials"]
+
+
+def _csv_sidecar():
+    global _csv_index
+    if _csv_index is None:
+        try:
+            loaded = json.loads(_CSV_INDEX.read_text())
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        _csv_index = loaded if isinstance(loaded, dict) else {}
+    return _csv_index
+
+
+def recording_source(row, trial, sidecar):
+    """Return the esmini CSV name for one catalog row.
+
+    A suffixed Payload name is resolved only through ``sidecar``, which is
+    keyed by the row's own esmini batch. The embedded index is not unique, so
+    a name such as ``esmini_9_906-1.dat`` is never read as ``esmini_9_906.csv``.
+    An unsuffixed name is used only when the sidecar has no entry.
+    """
+    if not isinstance(row, dict) or str(row.get("id")) != str(trial):
         return None
+    batch = row.get("batchId")
+    entries = sidecar.get(str(batch)) if isinstance(sidecar, dict) else None
+    if isinstance(entries, dict) and str(trial) in entries:
+        try:
+            index = int(entries[str(trial)])
+        except (TypeError, ValueError):
+            index = -1
+        if index >= 0:
+            return f"esmini_{batch}_{index}.csv"
     match = re.fullmatch(r"esmini_(\d+)_(\d+)\.dat", (row.get("esminiDat") or {}).get("filename") or "")
-    if not match or match[1] != str(row.get("batchId")):
+    if match and match[1] == str(batch):
+        return f"esmini_{match[1]}_{match[2]}.csv"
+    return None
+
+
+def recording_identity(row, trial):
+    source = recording_source(row, trial, _csv_sidecar())
+    if source is None:
         return None
     collision = next((metric.get("value") for metric in (row.get("testObjectives") or {}).get("criticalityMetrics", [])
                       if (metric.get("keyPerformanceIndicator") or {}).get("name") == "collision"), None)
-    return {"source": f"esmini_{match[1]}_{match[2]}.csv",
+    return {"source": source,
             "collision": bool(collision) if collision in (0, 1) else None}
+
+
+def load_recording(filename, digest, trial):
+    return recording_identity(load_trial_index(filename, digest).get(trial), trial)
 
 
 if __name__ == "__main__":

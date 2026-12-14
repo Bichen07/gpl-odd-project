@@ -135,3 +135,11 @@ def save_action_annotations(document: Dict[str, Any], path: Any) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     with atomic_text_output(target) as output:
         yaml.safe_dump(validate_action_annotations(document), output, sort_keys=False)
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    request = json.load(sys.stdin)
+    print(json.dumps(build_action_annotations(request["action"], trial_id=request["trial"])))

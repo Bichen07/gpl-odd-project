@@ -3,6 +3,12 @@ import { CASE_STUDY_3 } from "@/app/_shared/utils/savedAnalysisArchive";
 import { readClusteringSnapshot, snapshotTrialLabels } from "../_lib/clusteringSnapshot";
 import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 
+export const recordingIndexes = {
+  "7": { file: "case1/casestudy1_twoAVs.zip", dataset: "dataset1", sha256: "24444da5a1cb8abd6ef7f52a5ea4201f3f6285a492d92be5cbb130ccd17484b3" },
+  "8": { file: "case3/casestudy3.zip", dataset: "dataset3", sha256: "bdd797072ddad6e81439cae15a5da519622c162acecbe45fd77dc85a15a24ad8" },
+  "9": { file: "case2/casestudy2.zip", dataset: "dataset2", sha256: "4be3288ae3ead91b110d994e606d6bc84158d9ca3f1f7a624ee6febb0a5b0565" },
+} as const;
+
 const archives = {
   "7": {
     file: "case1/trajectories-270.zip",
@@ -24,6 +30,10 @@ const archives = {
     runs: { "4_cluster_s=0.7482": "48ecc34f91f0c6aa6f8d31fcc66bd2653160dca0309fa91a8da79a0df3f9e8af" },
   },
 } satisfies Record<string, { file: string; sha256: string; runs: Record<string, string> }>;
+
+export function assessmentArchiveRuns(batch: string) {
+  return Object.hasOwn(archives, batch) ? Object.keys(archives[batch as keyof typeof archives].runs) : [];
+}
 
 export function assessmentArchiveScope(repository: string, batch: string, ego: unknown, run: unknown) {
   if (ego !== "ITRI" || typeof run !== "string" ||

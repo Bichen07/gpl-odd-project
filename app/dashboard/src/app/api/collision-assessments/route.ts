@@ -2,7 +2,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { isResultEgo } from "@/app/_shared/utils/analysisState";
 import { readCollisionTrialIds, readScopedTrialIds } from "./store";
-import { assessmentArchiveScope } from "../trial-assessment/archiveIdentity";
+import { assessmentArchiveRuns, assessmentArchiveScope } from "../trial-assessment/archiveIdentity";
 import { readSavedAssessment } from "../trial-assessment/savedAssessment";
 import { readPublishedTrialView } from "../trial-assessment/selectedAnalysis";
 
@@ -23,22 +23,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ message: "Select a batch." }, { status: 400 });
   }
   const repository = projectRoot();
-  const archive = run ? assessmentArchiveScope(repository, batchId, egoName, run) : null;
-  const scope = archive && run ? { batch: batchId, ego: egoName, run, archive: archive.sha256, clustering: archive.clusteringSha256 } : null;
-  const trialIds = archive && scope
-    ? readScopedTrialIds(repository, scope)
-      .filter((id) => {
-        if (!Object.hasOwn(archive.labels, id)) return false;
-        const identity = { ...scope, trial: id };
-        // The YAML is the saved result. A later clock correction changes its hash
-        // and must not drop an insufficient_evidence or assigned review.
-        return Boolean(readSavedAssessment(repository, identity)
-          || readPublishedTrialView(repository, identity)?.liability_review);
-      })
-    : run ? [] : readCollisionTrialIds(repository, batchId, egoName);
+  const ids = new Set(run ? [] : readCollisionTrialIds(repository, batchId, egoName));
+  for (const archivedRun of run ? [run] : assessmentArchiveRuns(batchId)) {
+    const archive = assessmentArchiveScope(repository, batchId, egoName, archivedRun);
+    if (!archive) continue;
+    const scope = { batch: batchId, ego: egoName, run: archivedRun, archive: archive.sha256, clustering: archive.clusteringSha256 };
+    for (const trial of readScopedTrialIds(repository, scope)) {
+      if (ids.has(trial) || !Object.hasOwn(archive.labels, trial)) continue;
+      const identity = { ...scope, trial };
+      // The YAML is the saved result. A clock correction can change its hash.
+      if (readSavedAssessment(repository, identity) || readPublishedTrialView(repository, identity)?.liability_review) {
+        ids.add(trial);
+      }
+    }
+  }
   return NextResponse.json({
     batch_id: batchId,
     ego: egoName,
-    trial_ids: trialIds,
+    trial_ids: [...ids].sort((a, b) => Number(a) - Number(b)),
   }, { headers: { "Cache-Control": "no-store" } });
 }

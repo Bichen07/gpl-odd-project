@@ -173,17 +173,6 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
   const [share, setShare] = useState<Share | null>(null);
   const assumptions = defaultAssumptions;
   const pending = useRef<AbortController | null>(null);
-  const reloadAssessedHighlights = useCallback((controller: AbortController) => {
-    if (!ego || !run) return Promise.resolve();
-    const lookup = new URLSearchParams({ batchId: batch, egoName: ego, run });
-    return fetch(`/api/collision-assessments?${lookup}`, { signal: controller.signal })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => {
-        if (!controller.signal.aborted && Array.isArray(data?.trial_ids)) {
-          dispatch(batchSlice.actions.setCollisionAssessedTrialIds(data.trial_ids.map(String)));
-        }
-      }).catch(() => {});
-  }, [batch, ego, run, dispatch]);
   const analyze = useCallback(async () => {
     pending.current?.abort();
     const controller = new AbortController();
@@ -221,9 +210,8 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
         setShare(null);
         setResult(report);
         onTimeline(report.analysis_artifact?.trial_timeline ?? []);
-        if (report.analysis_artifact?.sha256 && report.report_status === "saved") {
-          dispatch(batchSlice.actions.markCollisionAssessed(trial));
-          void reloadAssessedHighlights(controller);
+        if (ego === "ITRI" && report.report_status === "saved") {
+          dispatch(batchSlice.actions.mergeCollisionAssessedTrialIds({ batchId: batch, trialIds: [trial] }));
         }
       }
     } catch (issue) {
@@ -232,14 +220,13 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
       window.clearInterval(timer);
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [batch, trial, ego, run, trajectory, assumptions, archivedMotion, dispatch, model, apiKey, onTimeline, reloadAssessedHighlights]);
+  }, [batch, trial, ego, run, trajectory, assumptions, archivedMotion, dispatch, model, apiKey, onTimeline]);
 
   const [refreshing, setRefreshing] = useState(false);
   const loadSaved = useCallback((controller: AbortController) => {
-    const highlights = reloadAssessedHighlights(controller);
-    if (!archivedMotion || !ego || !run) return highlights;
+    if (!archivedMotion || !ego || !run) return Promise.resolve();
     const query = new URLSearchParams({ batch, ego, run, trial, purpose: "assessment" });
-    const saved = fetch(`/api/trial-assessment?${query}`, { signal: controller.signal })
+    return fetch(`/api/trial-assessment?${query}`, { signal: controller.signal })
       .then((response) => response.ok ? response.json() : null)
       .then((report) => {
         if (!controller.signal.aborted && report) {
@@ -249,8 +236,7 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
           if (artifact?.replay_timeline) onTimeline(artifact.replay_timeline, artifact.timeline_origin);
         }
       }).catch(() => {});
-    return Promise.all([highlights, saved]).then(() => undefined);
-  }, [archivedMotion, batch, ego, run, trial, onTimeline, reloadAssessedHighlights]);
+  }, [archivedMotion, batch, ego, run, trial, onTimeline]);
 
   useEffect(() => {
     if (!archivedMotion || !ego || !run) return;

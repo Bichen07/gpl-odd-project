@@ -277,7 +277,17 @@ On the verified C2 report, an earlier Explain cited `e8` and `e10` for the seque
 
 ## 避碰比較的實作提案
 
-**進度 · 設計待實作。** Phase A 的 Analyzer 計算條件式結果，Phase B 在同一個 Replayer 顯示原回放、鄰近對照與重算路徑。肇責欄仍使用自己的證據。第一筆驗收用 Batch 8 C2 / Trial 7342，其原始接觸已以對應的 esmini 車身資料重現於 10.697 s。「7 s 加速 0.2 m/s」是待測假設。
+### Latest tested start in Replayer
+
+Collision Avoidability checks recorded start samples from latest to earliest for brake-and-hold at **3.5** and **5.0 m/s²** along Ego’s recorded route. For an eligible rear approach it also checks **1.25 m/s²** acceleration toward the lower of the recorded Ego peak speed and the other actor’s final speed plus **1.25 m/s**. The Replayer shows the passing start, lead time, conservative body gap at the start, and the next later test. Click a time to show its trace. CSV and JSON report downloads use the selected profile. Trace deduplication happens after the checks.
+
+The **5.0 m/s²** setting is an assumed achieved deceleration. VSCC Attachment 100 §5.2.1.2 specifies a minimum AEBS command for the stated test conditions. The explanation links to page 4 of the attachment and the official download is available from the [VSCC publication](https://www.vscc.org.tw/Home/Content/3505).
+
+- [x] **Trial 7342 conditional check** · The original `scenario_1328.xosc` is missing. In Replayer, select **Generate avoidance trajectories**, then **Compare with saved traffic**. With the same saved continuation from Trial 11671, **3.5 m/s²** passed at **9.300 s** with a **1.91 m** gap bound, and **5.0 m/s²** passed at **9.600 s** with a **1.38 m** gap bound. The next later tests failed at **9.400 s** and **9.700 s**, respectively. Some later samples remain unresolved. Both searches evaluate through **16.60 s**, including modeled traffic after contact.
+- [x] **Acceleration regression** · A synthetic rear-approach case passed at **2.300 s** and failed at **2.400 s**. Adding a parked vehicle ahead removed the passing acceleration.
+- [ ] **Live Trial 7342 scenario verification** · Restore the matching filled scenario to test whether the original traffic remains valid for each intervention.
+
+**先前的鄰近案例比較提案。** Phase A 的 Analyzer 計算條件式結果，Phase B 在同一個 Replayer 顯示原回放、鄰近對照與重算路徑。肇責欄仍使用自己的證據。第一筆驗收用 Batch 8 C2 / Trial 7342，其原始接觸已以對應的 esmini 車身資料重現於 10.697 s。「7 s 加速 0.2 m/s」是待測假設。
 
 ```mermaid
 flowchart LR

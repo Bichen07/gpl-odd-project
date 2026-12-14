@@ -739,7 +739,7 @@ export default function AnalyzeClient({
         <Tab label="Report" />
         <Tab
           label="ODD Q&A"
-          onClick={() => {
+                      onClick={() => {
             if (activeTab === TAB.ODD_QA) setQaReload((n) => n + 1);
           }}
         />
@@ -768,8 +768,8 @@ export default function AnalyzeClient({
       {((stack && showPairs) || (!stack && activeTab === TAB.PAIRS)) && (
         <Box id="section-pairs" sx={{ mb: 2 }}>
         <ParameterSpacePairs
-          prompts={prompts}
-          setPrompts={setPrompts}
+            prompts={prompts}
+            setPrompts={setPrompts}
           splitAnalysis={splitAnalysis}
           selectedPairs={selectedPairs}
           setSelectedPairs={setSelectedPairs}
@@ -778,8 +778,8 @@ export default function AnalyzeClient({
           productRuns={productRuns}
           run={run}
           stopAnalyze={stopAnalyze}
-              folder={config.folder}
-          batchId={batchId}
+            folder={config.folder}
+            batchId={batchId}
           apiKey={apiKey}
           dryRun={dryRun}
         />
@@ -814,7 +814,7 @@ export default function AnalyzeClient({
           summaryBlocked={summaryBlocked}
           evalConfigs={evalConfigs}
         />
-        </Box>
+                          </Box>
       )}
 
       {((stack && showMedoid) || (!stack && activeTab === TAB.MEDOID)) && (
@@ -844,17 +844,17 @@ export default function AnalyzeClient({
           downloadYaml={downloadYaml}
           splitAnalysis={splitAnalysis}
         />
-        </Box>
-      )}
+              </Box>
+            )}
 
       {((stack && showReport) || (!stack && activeTab === TAB.REPORT)) && config && (
         <Box id="section-report" sx={{ mb: 2 }}>
         <Report
-          batchId={batchId}
+            batchId={batchId}
           folder={config.folder}
           onNavigateTab={setActiveTab}
         />
-        </Box>
+    </Box>
       )}
 
       {!stack && activeTab === TAB.ODD_QA && config && (

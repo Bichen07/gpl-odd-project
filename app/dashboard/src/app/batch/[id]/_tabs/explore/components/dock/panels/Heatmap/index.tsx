@@ -1232,7 +1232,8 @@ export default function TrajectoryHeatmap() {
     <Stack
       ref={containerRef}
       sx={{
-        position: "reltive",
+        position: "relative",
+        isolation: "isolate",
         height: "100%",
         overflowY: "hidden",
         overflowX: "hidden",

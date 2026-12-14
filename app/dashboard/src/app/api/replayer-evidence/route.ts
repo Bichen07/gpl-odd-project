@@ -1,13 +1,14 @@
 import { indexedMedoidAnnotations, medoidPackDir, trialPackDir } from "../_lib/clusterPaths";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { parse } from "yaml";
 import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import { ClusteringSnapshotError, readClusteringSnapshot } from "../_lib/clusteringSnapshot";
 import { readConditionalTrialEvidence, readSupportingTrialEvidence } from "../_lib/trialEvidenceFiles";
+import { assessmentWorker } from "../trial-assessment/assessmentWorker";
 
 export const dynamic = "force-dynamic";
 const files = {
@@ -18,6 +19,28 @@ const files = {
   conditional: "conditional_analysis.index.json",
   context: "context_medoid.md",
 } as const;
+
+async function readBoundaryAction(runDir: string, cluster: string, trial: string) {
+  for (const collection of ["parameter_space_pairs", "trajectory_projection_pairs"]) {
+    const directory = path.join(runDir, collection);
+    const names = await readdir(directory).catch(() => []);
+    for (const name of names) {
+      if (!/^c\d+-c\d+$/.test(name) || !name.split("-").includes(`c${cluster}`)) continue;
+      const pairDir = path.join(directory, name);
+      try {
+        const pair = JSON.parse(await readFile(path.join(pairDir, "pair.json"), "utf8"));
+        const side = [pair.left, pair.right].find((entry) => entry &&
+          String(entry.cluster) === cluster && String(entry.payload_trial_id) === trial);
+        if (typeof side?.dir !== "string" || !new RegExp(`^c${cluster}_trial_\\d+$`).test(side.dir)) continue;
+        const file = await realpath(path.join(pairDir, side.dir, "processed", files.action));
+        if (file.startsWith(pairDir + path.sep)) return await readFile(file, "utf8");
+      } catch {
+        // The same trial may have evidence in another boundary pair.
+      }
+    }
+  }
+  return null;
+}
 
 export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
@@ -54,6 +77,17 @@ export async function GET(request: NextRequest) {
     const processed = !indexedMedoid && fs.existsSync(path.join(plainProcessed, files.annotations))
       ? plainProcessed : path.join(medoidPackDir(pack, trial), "processed");
     if (!indexedMedoid && processed !== plainProcessed) {
+      if (kind === "annotations" || kind === "action") {
+        const action = await readBoundaryAction(runDir, cluster, trial);
+        if (action != null) {
+          if (kind === "action") {
+            return new Response(action, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+          }
+          const annotations = await assessmentWorker("python3", ["app/analyzer/src/action_annotations.py"],
+            path.resolve(process.cwd(), "../.."), { trial, action: parse(action) }, 3000);
+          return NextResponse.json({ status: "ok", annotations, capability: null, visibility: null });
+        }
+      }
       return NextResponse.json({ status: "evidence_integrity_error" }, { status: 409 });
     }
     let indexedFile: string | undefined;

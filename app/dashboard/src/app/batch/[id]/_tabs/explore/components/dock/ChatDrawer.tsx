@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Box, Fab, IconButton, Paper, Stack, MenuItem, TextField, Typography } from "@mui/material";
-import { Chat, Key } from "@mui/icons-material";
+import { Box, ClickAwayListener, Fab, IconButton, Paper, Stack, MenuItem, MenuList, TextField, Typography } from "@mui/material";
+import { Apps, Chat, Key, Search } from "@mui/icons-material";
 import { ANALYSIS_MODELS } from "@/app/_shared/utils/analysisModels";
 import { useAnalysisModel } from "../../../../analyze/modelSettings";
 import OddQA from "../../../../analyze/panels/OddQA";
@@ -12,6 +12,7 @@ import { batchSlice } from "../../redux/slices/batch";
 import { store } from "../../redux/store";
 import { buildAnalysisState } from "@/app/_shared/utils/analysisState";
 import { readReplayerActor, readReplayerTime, wasReplayFrameDrawn } from "@/app/_shared/utils/replayerClock";
+import TrialSearchDialog from "./TrialSearchDialog";
 
 type Corner = "br" | "bl" | "tr" | "tl";
 
@@ -61,6 +62,10 @@ export default function ChatDrawer({
   const [corner, setCorner] = useState<Corner>("br");
   const [size, setSize] = useState({ w: 380, h: 520 });
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [functionsOpen, setFunctionsOpen] = useState(false);
+  const [focusFunctions, setFocusFunctions] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const functionButton = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(false);
   const [viewport, setViewport] = useState({ w: 1280, h: 800 });
   const suppressClick = useRef(false);
@@ -112,12 +117,16 @@ export default function ChatDrawer({
   };
 
   const dragButton = (event: React.PointerEvent) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     const startX = event.clientX;
     const startY = event.clientY;
     let moved = false;
     const move = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 4) moved = true;
+      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) {
+        moved = true;
+        setFunctionsOpen(false);
+      }
       if (moved) setDragPos({ x: e.clientX, y: e.clientY });
     };
     const up = (e: PointerEvent) => {
@@ -166,31 +175,83 @@ export default function ChatDrawer({
   const heightEdge = corner === "br" || corner === "bl" ? "top" : "bottom";
   const boxW = Math.min(size.w, Math.max(MIN_W, viewport.w - 48));
   const boxH = Math.min(size.h, Math.max(MIN_H, viewport.h - 120));
+  const anchoredBelowButton = corner === "tl" || corner === "tr";
+  const closeFunctions = () => {
+    setFunctionsOpen(false);
+    setFocusFunctions(false);
+  };
 
   return (
     <>
-      <Fab
-        color="primary"
-        aria-label="Open conversation. Drag to another corner."
-        onPointerDown={dragButton}
-        onClick={() => {
-          if (suppressClick.current) {
-            suppressClick.current = false;
-            return;
-          }
-          chat.setOpen(!chat.open);
-        }}
-        sx={{
-          position: "fixed",
-          zIndex: (theme) => theme.zIndex.modal - 1,
-          cursor: "grab",
-          ...(dragPos
-            ? { left: dragPos.x - 28, top: dragPos.y - 28, right: "auto", bottom: "auto" }
-            : cornerSx(corner, 24)),
-        }}
-      >
-        <Chat />
-      </Fab>
+      <ClickAwayListener onClickAway={closeFunctions}>
+        <Box
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse" && !dragPos) setFunctionsOpen(true);
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse" && !focusFunctions) closeFunctions();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && functionsOpen) {
+              event.stopPropagation();
+              closeFunctions();
+              functionButton.current?.focus();
+            }
+          }}
+          sx={{
+            position: "fixed",
+            zIndex: (theme) => theme.zIndex.modal - 1,
+            ...(dragPos
+              ? { left: dragPos.x - 28, top: dragPos.y - 28, right: "auto", bottom: "auto" }
+              : cornerSx(corner, 24)),
+          }}
+        >
+          <Fab ref={functionButton} color="primary" aria-label="Dashboard functions"
+            aria-haspopup="menu" aria-expanded={functionsOpen}
+            onPointerDown={dragButton}
+            onClick={(event) => {
+              if (suppressClick.current) {
+                suppressClick.current = false;
+                return;
+              }
+              if (chat.open) {
+                chat.setOpen(false);
+                closeFunctions();
+                return;
+              }
+              setFocusFunctions(event.detail === 0);
+              setFunctionsOpen(true);
+            }}
+            sx={{ cursor: "grab" }}
+          >
+            <Apps />
+          </Fab>
+          {functionsOpen && (
+            <Box sx={{
+              position: "absolute",
+              ...(anchoredBelowButton ? { top: "100%", pt: 0.5 } : { bottom: "100%", pb: 0.5 }),
+              ...(widthEdge === "left" ? { right: 0 } : { left: 0 }),
+              minWidth: 188,
+            }}>
+              <Paper elevation={6}>
+                <MenuList aria-label="Dashboard functions" autoFocusItem={focusFunctions}>
+                  <MenuItem onClick={() => {
+                    closeFunctions();
+                    chat.setOpen(!chat.open);
+                    functionButton.current?.focus();
+                  }}><Chat fontSize="small" sx={{ mr: 1 }} />Conversation</MenuItem>
+                  <MenuItem onClick={() => {
+                    closeFunctions();
+                    functionButton.current?.focus();
+                    setSearchOpen(true);
+                  }}><Search fontSize="small" sx={{ mr: 1 }} />Search trials</MenuItem>
+                </MenuList>
+              </Paper>
+            </Box>
+          )}
+        </Box>
+      </ClickAwayListener>
+      {searchOpen && <TrialSearchDialog onClose={() => setSearchOpen(false)} />}
       {chat.open && (
         <Paper
           elevation={8}
@@ -206,8 +267,8 @@ export default function ChatDrawer({
             width: boxW,
             height: boxH,
             maxWidth: "calc(100vw - 32px)",
-            // Keep portal-based menus and dialogs above the floating chat.
-            zIndex: (theme) => theme.zIndex.modal - 1,
+            // Keep the launcher menu and portal-based dialogs above the chat.
+            zIndex: (theme) => theme.zIndex.modal - 2,
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",

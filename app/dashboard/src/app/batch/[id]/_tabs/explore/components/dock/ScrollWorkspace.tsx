@@ -69,7 +69,7 @@ const PARAMETER_SPACE_HEIGHT = 400;
 const PLOT_GAP = 12;
 const ROW1_HEIGHT = 520;
 const MIN_PANEL = 140;
-const DEFAULT_PLOT_FRACTION = 1 / 4;
+const DEFAULT_PLOT_FRACTION = 3 / 11;
 // Heatmap takes this many shares of the top row. The other top panels take 1 each.
 const HEATMAP_GROW = 2;
 

@@ -1,9 +1,9 @@
 import { createInterface } from "node:readline";
 import { execFile } from "node:child_process";
 
-export function assessmentWorker(command: string, args: string[], repository: string, input: unknown, timeout: number, env?: NodeJS.ProcessEnv, onProgress?: (stage: string) => void) {
+export function assessmentWorker(command: string, args: string[], repository: string, input: unknown, timeout: number, env?: NodeJS.ProcessEnv, onProgress?: (stage: string) => void, maxBuffer = 512 * 1024) {
   return new Promise<unknown>((resolve, reject) => {
-    const child = execFile(command, args, { cwd: repository, timeout, maxBuffer: 512 * 1024, env }, (error, stdout) => {
+    const child = execFile(command, args, { cwd: repository, timeout, maxBuffer, env }, (error, stdout) => {
       if (error) return reject(error);
       try { resolve(JSON.parse(stdout)); } catch (error) { reject(error); }
     });

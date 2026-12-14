@@ -5,6 +5,7 @@ import type { DockLayout } from "rc-dock";
 import { useState, createContext, useEffect } from "react";
 import { Box } from "@mui/material";
 import ScrollWorkspace from "./ScrollWorkspace";
+import { AvoidabilityHighlightsProvider } from "./AvoidabilityHighlights";
 import { AnalysisModelProvider } from "../../../../analyze/modelSettings";
 import ChatDrawer from "./ChatDrawer";
 import { ChatUiContext, OddChatSyncProvider, useChatUi, type TrialAttachment, type ReplayerPrompt } from "./chatContext";
@@ -66,12 +67,14 @@ export default function Dock({ batchId, saves, trials, batch, ego, section }: Pr
             <DataLoader trials={trials} batch={batch} />
             {mounted ? (
               <Box sx={{ position: "absolute", inset: 0 }}>
-                <ScrollWorkspace
-                  batchId={batchId}
-                  saves={saves}
-                  ego={ego || "ITRI"}
-                  section={section === "medoid" ? undefined : section}
-                />
+                <AvoidabilityHighlightsProvider key={batchId} batchId={batchId}>
+                  <ScrollWorkspace
+                    batchId={batchId}
+                    saves={saves}
+                    ego={ego || "ITRI"}
+                    section={section === "medoid" ? undefined : section}
+                  />
+                </AvoidabilityHighlightsProvider>
               </Box>
             ) : null}
             {mounted ? (
@@ -165,6 +168,22 @@ function DataLoader({
     dispatch(
       batchSlice.actions.setSelectedSafetyBoundaryMetric(metrics["collision"])
     );
-  }, [trials, batch]);
+  }, [trials, batch, dispatch]);
+
+  const batchId = batch?.id == null ? null : String(batch.id);
+  useEffect(() => {
+    if (!batchId) return;
+    const request = new AbortController();
+    const query = new URLSearchParams({ batchId, egoName: "ITRI" });
+    fetch(`/api/collision-assessments?${query}`, { signal: request.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!request.signal.aborted && Array.isArray(data?.trial_ids)) {
+          dispatch(batchSlice.actions.mergeCollisionAssessedTrialIds({ batchId, trialIds: data.trial_ids.map(String) }));
+        }
+      })
+      .catch(() => {});
+    return () => request.abort();
+  }, [batchId, dispatch]);
   return null;
 }

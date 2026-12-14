@@ -333,24 +333,6 @@ export default function PerEgoSelection({
     return buildAnalysisContext(clusteringResult, index);
   }, [clusteringResult, results, buildAnalysisContext]);
 
-  const selectedAssessmentRun = currentAnalysis?.folder;
-  useEffect(() => {
-    if (egoName !== "ITRI") return;
-    dispatch(batchSlice.actions.setCollisionAssessedTrialIds([]));
-    if (!batchId || !selectedAssessmentRun) return;
-    const request = new AbortController();
-    const lookup = new URLSearchParams({ batchId: String(batchId), egoName, run: selectedAssessmentRun });
-    fetch(`/api/collision-assessments?${lookup}`, { signal: request.signal })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => {
-        if (!request.signal.aborted && Array.isArray(data?.trial_ids)) {
-          dispatch(batchSlice.actions.setCollisionAssessedTrialIds(data.trial_ids.map(String)));
-        }
-      })
-      .catch(() => {/* A missing report index leaves the highlights empty. */});
-    return () => request.abort();
-  }, [batchId, egoName, selectedAssessmentRun, trajectoryAnalysis, dispatch]);
-
   const [selectedMedoidLabels, setSelectedMedoidLabels] = useState<Set<string>>(
     new Set(),
   );

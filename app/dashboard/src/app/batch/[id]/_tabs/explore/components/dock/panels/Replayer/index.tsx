@@ -1,14 +1,16 @@
 "use client";
 
+import TrialReplay from "@/app/replayer/TrialReplay";
+import { ReplayerFrameBorder, ReplayerTimeline } from "@/app/replayer/ReplayerChrome";
+import type { AvoidabilityScope } from "@/app/replayer/avoidabilityScope";
 import TrialAssessment from "@/app/batch/[id]/_components/TrialAssessment";
 import type { SelectedAnalysis } from "@/app/api/trial-assessment/selectedAnalysis";
 import { useChatUi, type ReplayerPrompt } from "../../chatContext";
 import { CASE_STUDY_3, verifiedCaseStudyMotion } from "@/app/_shared/utils/savedAnalysisArchive";
 import chroma from "chroma-js";
-import { SVGScene } from "@pixi-essentials/svg";
+import { createReplayerScene, createReplayerVehicle, setReplayerVehiclePose } from "@/app/replayer/replayerScene";
 import {
   Application,
-  Assets,
   Graphics,
   Ticker,
   Texture,
@@ -21,18 +23,15 @@ import {
 import {
   Box,
   Button,
-  Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
-  Slider,
   Stack,
   Typography,
-  ListSubheader,
   Menu,
   MenuItem,
-  Tooltip,
+  TextField,
   useTheme,
   ToggleButton,
   ToggleButtonGroup,
@@ -242,6 +241,8 @@ const Replayer = () => {
     (state) => state.batch.selectedTrialIds,
   );
   const comparisonTrialId = selectedTrialIds.value.length === 1 ? String(selectedTrialIds.value[0]) : null;
+  const [comparisonMode, setComparisonMode] = useState<{ trialId: string; scope: AvoidabilityScope; startTime?: number } | null>(null);
+  const comparisonEntry = useRef<HTMLButtonElement>(null);
   const replayerTraceTrialId = useAppSelector(
     (state) => state.batch.replayerTraceTrialId,
   );
@@ -374,8 +375,7 @@ const Replayer = () => {
   >({});
   const [annotationsByTrial, setAnnotationsByTrial] = useState<Record<string, AnnotationDocument>>({});
   const [trialTimelines, setTrialTimelines] = useState<Record<string, SelectedAnalysis["markers"]>>({});
-  const [timelineEnabled, setTimelineEnabled] = useState<Record<string, boolean>>({});
-  const [timelineMenu, setTimelineMenu] = useState<HTMLElement | null>(null);
+  const [timelineTrialByPanel, setTimelineTrialByPanel] = useState<Record<string, string>>({});
   const [selectedAnnotation, setSelectedAnnotation] = useState<
     (ReplayerAnnotation & Pick<AnnotationDocument, "evidenceUrl" | "capability" | "visibility">) | null
   >(null);
@@ -386,7 +386,7 @@ const Replayer = () => {
     setAskMenu(null);
     setSelectedAnnotation(null);
   }, [batchId, trajectoryAnalysis]);
-  const [showClusterSummary, setShowClusterSummary] = useState(false);
+  const [showTrialAnalysis, setShowTrialAnalysis] = useState(false);
   const [actorCardSide, setActorCardSide] = useState<"auto" | "left" | "right">("auto");
   const annotationLayersRef = useRef<Record<string, Container>>({});
   useEffect(() => {
@@ -583,8 +583,7 @@ const Replayer = () => {
     | undefined
   >(undefined);
 
-  // Load a single exact motion record independently of the bulk ZIP when the
-  // archived save and clustering are recognized. Keep it scoped to this selection.
+  // Load exact motion for explicit trial selections when the bulk archive is still loading.
   const pinnedRun = clusterAnalysisByEgo?.ITRI?.folder;
   const itriAnalysis = trajectoryAnalysis?.ITRI;
   const motionFile = itriAnalysis?.trajectoriesFileinfo;
@@ -594,8 +593,10 @@ const Replayer = () => {
       /^https?:\/\/(?:gpl-odd-payloadcms\.chiu41\.com|140\.113\.208\.174:3020)\/api\/documents\/file\/trajectories-270\.zip$/.test(motionFile?.url ?? "") ||
     batchId === "9" && String(motionFile?.id) === "24030" &&
       /^https?:\/\/(?:gpl-odd-payloadcms\.chiu41\.com|140\.113\.208\.174:3020)\/api\/documents\/file\/trajectories-259\.zip$/.test(motionFile?.url ?? "");
-  const focusKey = pinnedMotion && batchId && pinnedRun && comparisonTrialId
-    ? `${batchId}:${pinnedRun}:${comparisonTrialId}` : null;
+  const motionScope = pinnedMotion && batchId && pinnedRun
+    ? `${batchId}:${pinnedRun}:${itriAnalysis?.id}` : null;
+  const searchSelection = selectedTrialIds.by === "trialSearch" && selectedTrialIds.value.length > 0
+    ? selectedTrialIds.value : null;
   const receiveTrialTimeline = useCallback((events: SelectedAnalysis["markers"], _origin: "generated" | "replay_evidence" = "generated") => {
     void _origin;
     if (comparisonTrialId) setTrialTimelines((current) => ({ ...current, [comparisonTrialId]: events }));
@@ -625,26 +626,41 @@ const Replayer = () => {
     })();
     return () => controller.abort();
   }, [batchId, pinnedRun, pinnedMotion, selectedTimelineKey]);
-  const [focusMotion, setFocusMotion] = useState<{ key: string; record: TrajectoryResponseData } | null>(null);
-  const bulkHasFocus = !!(comparisonTrialId && bulkTrajectories?.ITRI?.[comparisonTrialId]);
+  const [focusMotion, setFocusMotion] = useState<{ scope: string; records: Record<string, TrajectoryResponseData> } | null>(null);
+  const focusIds = (searchSelection ?? (comparisonTrialId ? [comparisonTrialId] : []))
+    .filter((id) => /^\d+$/.test(id) && !bulkTrajectories?.ITRI?.[id] && Object.hasOwn(itriAnalysis?.trials ?? {}, id))
+    .join(",");
   useEffect(() => {
-    if (!focusKey || !batchId || !pinnedRun || !comparisonTrialId || bulkHasFocus) return;
+    if (!motionScope || !batchId || !pinnedRun || !focusIds) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ batch: batchId, ego: "ITRI", run: pinnedRun, trial: comparisonTrialId });
-    void fetch(`/api/trial-assessment?${query}`, { signal: controller.signal })
-      .then(async (response: Response) => response.ok ? await response.json() as TrajectoryResponseData : null)
-      .then((record) => {
-        if (!controller.signal.aborted && record && String(record.trialId) === comparisonTrialId) {
-          setFocusMotion({ key: focusKey, record });
-        }
-      })
-      .catch(() => { /* Bulk playback may still provide this trial. */ });
+    void (async () => {
+      for (const trial of focusIds.split(",")) {
+        if (controller.signal.aborted) return;
+        try {
+          const query = new URLSearchParams({ batch: batchId, ego: "ITRI", run: pinnedRun, trial });
+          const response = await fetch(`/api/trial-assessment?${query}`, { signal: controller.signal });
+          if (!response.ok) continue;
+          const record = await response.json() as TrajectoryResponseData;
+          if (!controller.signal.aborted && String(record.trialId) === trial) {
+            setFocusMotion((current) => ({
+              scope: motionScope,
+              records: { ...(current?.scope === motionScope ? current.records : {}), [trial]: record },
+            }));
+          }
+        } catch { /* Bulk playback may still provide this trial. */ }
+      }
+    })();
     return () => controller.abort();
-  }, [focusKey, batchId, pinnedRun, comparisonTrialId, bulkHasFocus]);
+  }, [motionScope, batchId, pinnedRun, focusIds]);
   const trajectories = useMemo(() => {
-    if (!focusKey || focusMotion?.key !== focusKey || !comparisonTrialId || bulkHasFocus) return bulkTrajectories;
-    return { ...bulkTrajectories, ITRI: { ...bulkTrajectories?.ITRI, [comparisonTrialId]: focusMotion.record } };
-  }, [focusKey, focusMotion, comparisonTrialId, bulkHasFocus, bulkTrajectories]);
+    if (!motionScope || focusMotion?.scope !== motionScope || !focusIds) return bulkTrajectories;
+    const records = Object.fromEntries(focusIds.split(",").flatMap((id) => {
+      const record = focusMotion.records[id];
+      return record ? [[id, record]] : [];
+    }));
+    if (Object.keys(records).length === 0) return bulkTrajectories;
+    return { ...bulkTrajectories, ITRI: { ...bulkTrajectories?.ITRI, ...records } };
+  }, [motionScope, focusMotion, focusIds, bulkTrajectories]);
 
   const timelineMaxSec = useMemo(() => {
     let max = 0;
@@ -660,87 +676,47 @@ const Replayer = () => {
     return max;
   }, [trajectories]);
 
-  const timelineOptions = useMemo(() => {
-    const selected = selectedTrialIds.value.map(String);
-    const options: { trialId: string; medoid: boolean; title: string; clusterLabel: string; color: string; events: { t: number; text: string }[] }[] = [];
-    const seen = new Set<string>();
-    const clusterOf = (trialId: string) => {
-      const rows = clusteringResult?.ITRI?.data;
-      const label = rows?.[trialId]?.label ?? rows?.[Number(trialId)]?.label;
-      if (label != null && String(label) !== "") return String(label);
-      for (const [name, id] of Object.entries(clusterAnalysisByEgo?.ITRI?.medoids ?? {})) {
-        if (String(id) === trialId) return name;
-      }
-      return "";
-    };
-    for (const [, ctx] of Object.entries(clusterAnalysisByEgo ?? {})) {
-      for (const [label, trialId] of Object.entries(ctx?.medoids ?? {})) {
-        const id = String(trialId);
-        if (!selected.includes(id) || seen.has(id)) continue;
-        const yamlEvents = trialTimelines[id];
-        const summary = ctx?.interpretations?.[label]?.ego_perspective_summary;
-        const events = yamlEvents?.length
-          ? yamlEvents.map(({ time_s, label: text }) => ({ t: time_s, text }))
-          : getTimedEvents(summary).map((event) => ({ t: event.t, text: event.text }));
-        if (!events.length) continue;
-        seen.add(id);
-        const name = ctx?.interpretations?.[label]?.cluster_label;
-        options.push({
-          trialId: id, medoid: true, clusterLabel: label,
-          title: name ? `Cluster ${label}: ${name}` : `Trial ${id}`,
-          color: clusterInfo?.ITRI?.[label]?.color ?? theme.palette.primary.main, events,
+  const timelinesByPanel = useMemo(() => {
+    type Timeline = { trialId: string; medoid: boolean; color: string; eventTimes: number[] };
+    const groups = new Map<string, { key: string; clusterLabel: string; options: Timeline[] }>();
+    for (const [egoName, ctx] of Object.entries(clusterAnalysisByEgo ?? {})) {
+      if (!ctx) continue;
+      const medoids = ctx.medoids ?? {};
+      for (const trialId of selectedTrialIds.value.map(String)) {
+        const medoidLabel = Object.keys(medoids).find((label) => String(medoids[label]) === trialId);
+        const clusterLabel = captionTrialClusterLabel(egoName, trialId) ?? medoidLabel;
+        if (clusterLabel == null) continue;
+        const archived = trialTimelines[trialId];
+        const annotations = annotationsByTrial[trialId]?.annotations ?? [];
+        const measured = annotations.filter((item) => item.actor.name === "Ego" ||
+          item.verb === "collision" || item.verb === "conflict");
+        const eventTimes = archived?.length
+          ? archived.map((event) => event.time_s)
+          : measured.length
+            ? measured.map((item) => item.start_time)
+            : medoidLabel != null ? getTimedEvents(ctx.interpretations?.[medoidLabel]?.ego_perspective_summary).map((event) => event.t) : [];
+        if (eventTimes.length === 0) continue;
+        const key = `${egoName}:${clusterLabel}`;
+        const group = groups.get(key) ?? { key, clusterLabel, options: [] };
+        group.options.push({
+          trialId, medoid: medoidLabel != null,
+          color: clusterInfo?.[egoName]?.[clusterLabel]?.color ?? theme.palette.primary.main,
+          eventTimes,
         });
+        groups.set(key, group);
       }
     }
-    for (const id of selected) {
-      if (seen.has(id)) continue;
-      const events = (trialTimelines[id] ?? []).map(({ time_s, label }) => ({ t: time_s, text: label }));
-      if (!events.length) continue;
-      const clusterLabel = clusterOf(id);
-      options.push({
-        trialId: id, medoid: false, clusterLabel, title: `Trial ${id}`,
-        color: clusterInfo?.ITRI?.[clusterLabel]?.color ?? theme.palette.primary.main, events,
+    return Array.from(groups.values())
+      .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
+      .map(({ key, clusterLabel, options }) => {
+        options.sort((a, b) => Number(b.medoid) - Number(a.medoid) || Number(a.trialId) - Number(b.trialId));
+        return {
+          key, clusterLabel, options,
+          active: options.find((option) => option.trialId === timelineTrialByPanel[key]) ?? options[0],
+        };
       });
-    }
-    return options.sort((a, b) => a.clusterLabel.localeCompare(b.clusterLabel, undefined, { numeric: true })
-      || Number(b.medoid) - Number(a.medoid) || a.trialId.localeCompare(b.trialId, undefined, { numeric: true }));
-  }, [clusterAnalysisByEgo, clusterInfo, clusteringResult, selectedTrialIds, theme.palette.primary.main, trialTimelines]);
-  const timelineOptionKey = timelineOptions.map((option) => `${option.clusterLabel}:${option.trialId}`).join("|");
-  useEffect(() => {
-    setTimelineEnabled((current) => {
-      const present = new Set(timelineOptions.map((option) => option.trialId));
-      const next: Record<string, boolean> = {};
-      for (const [id, on] of Object.entries(current)) if (present.has(id)) next[id] = on;
-      const groups = new Map<string, typeof timelineOptions>();
-      for (const option of timelineOptions) {
-        const list = groups.get(option.clusterLabel) ?? [];
-        list.push(option);
-        groups.set(option.clusterLabel, list);
-      }
-      for (const options of groups.values()) {
-        if (options.some((option) => option.trialId in next)) continue;
-        const pick = options.find((option) => option.medoid) ?? options[0];
-        for (const option of options) next[option.trialId] = option.trialId === pick.trialId;
-      }
-      return next;
-    });
-  }, [timelineOptionKey, timelineOptions]);
-  const enabledTimelines = useMemo(() => {
-    const groups = new Map<string, typeof timelineOptions>();
-    for (const option of timelineOptions) {
-      const list = groups.get(option.clusterLabel) ?? [];
-      list.push(option);
-      groups.set(option.clusterLabel, list);
-    }
-    const chosen: typeof timelineOptions = [];
-    for (const options of groups.values()) {
-      if (!options.some((option) => option.trialId in timelineEnabled)) {
-        const pick = options.find((option) => option.medoid) ?? options[0];
-        if (pick) chosen.push(pick);
-      } else chosen.push(...options.filter((option) => timelineEnabled[option.trialId]));
-    }
-    return chosen;
-  }, [timelineOptions, timelineEnabled]);
+  }, [annotationsByTrial, captionTrialClusterLabel, clusterAnalysisByEgo, clusterInfo,
+    selectedTrialIds, theme.palette.primary.main, timelineTrialByPanel, trialTimelines]);
 
   const timelineMarkers = useMemo(() => {
     if (timeOrS !== "time" || timelineMaxSec <= 0) return [];
@@ -759,32 +735,6 @@ const Replayer = () => {
       lane: number;
       laneSpan: number;
     }[] = [];
-    if (enabledTimelines.length) {
-      const span = new Map<string, number>();
-      for (const option of enabledTimelines) span.set(option.clusterLabel, (span.get(option.clusterLabel) ?? 0) + 1);
-      const used = new Map<string, number>();
-      for (const option of enabledTimelines) {
-        const lane = used.get(option.clusterLabel) ?? 0;
-        used.set(option.clusterLabel, lane + 1);
-        const byTime = new Map<string, typeof markers[number]>();
-        for (const event of option.events) {
-          if (event.t < 0 || event.t > timelineMaxSec) continue;
-          const key = event.t.toFixed(2);
-          const previous = byTime.get(key);
-          if (previous) previous.text += ` · ${event.text}`;
-          else byTime.set(key, {
-            key: `trial:${option.trialId}:${key}`, kind: "selected-trial", egoName: "ITRI",
-            clusterLabel: option.clusterLabel,
-            title: `${option.clusterLabel ? `C${option.clusterLabel} · ` : ""}Trial ${option.trialId}${option.medoid ? " · medoid" : ""}`,
-            legendLabel: option.clusterLabel ? `C${option.clusterLabel}` : option.trialId,
-            t: event.t, text: event.text, color: option.color, shape: "circle",
-            lane, laneSpan: span.get(option.clusterLabel) ?? 1,
-          });
-        }
-        markers.push(...byTime.values());
-      }
-      return markers;
-    }
     const selected = new Set(selectedTrialIds.value.map(String));
     const selectedRoles = highlightRolesByTrialId;
     const addedPairFolders = new Set<string>();
@@ -899,13 +849,31 @@ const Replayer = () => {
     timeOrS,
     timelineMaxSec,
     annotationsByPanel,
-    enabledTimelines,
   ]);
-  const activeTimeline = enabledTimelines.find((option) => option.trialId === comparisonTrialId) ?? enabledTimelines[0] ?? null;
-  const pausedTrialEvent = clipTimePaused && timelineMarkers.find((marker) =>
-    (marker.kind === "selected-trial" || marker.kind === "medoid") && marker.text &&
-    Math.abs(Math.min(marker.t, timelineMaxSec) - displayTimeSec) < 0.05);
-
+  const sharedMarkers = useMemo(() => {
+    if (timelinesByPanel.length === 0) {
+      return timelineMarkers.map(({ key, t, color, shape }) => ({
+        key, t, background: color, shape, trials: [] as string[],
+      }));
+    }
+    const eventsByTime = new Map<string, { t: number; colors: Set<string>; trials: Set<string> }>();
+    for (const { clusterLabel, active } of timelinesByPanel) {
+      for (const t of active.eventTimes) {
+        if (t < 0 || t > timelineMaxSec + 0.005001) continue;
+        const key = t.toFixed(2);
+        const event = eventsByTime.get(key) ?? { t, colors: new Set<string>(), trials: new Set<string>() };
+        event.colors.add(active.color);
+        event.trials.add(`C${clusterLabel} · Trial ${active.trialId}`);
+        eventsByTime.set(key, event);
+      }
+    }
+    return Array.from(eventsByTime, ([key, event]) => {
+      const colors = [...event.colors];
+      const background = colors.length === 1 ? colors[0] : `conic-gradient(${colors.map((color, index) =>
+        `${color} ${index / colors.length * 100}% ${(index + 1) / colors.length * 100}%`).join(", ")})`;
+      return { key, t: event.t, background, shape: "circle", trials: [...event.trials] };
+    }).sort((a, b) => a.t - b.t);
+  }, [timelineMarkers, timelineMaxSec, timelinesByPanel]);
   const egoKinematicsFor = useCallback(
     (egoName: string, medoidId: string | undefined) => {
       if (!medoidId || !trajectories) {
@@ -1510,8 +1478,6 @@ const Replayer = () => {
 
     const initApp = async () => {
       console.log("INIT APP");
-      const egoTexture = (await Assets.load("/car.png")) as Texture;
-      if (cancelled) return;
       if (
         useClusterCanvases
       ) {
@@ -1581,33 +1547,10 @@ const Replayer = () => {
             apps.push(app);
             app.canvas.addEventListener("wheel", preventPageScroll, { passive: false });
 
-            const sceneNode = new Container();
-            sceneNode.scale.y = -1;
-            const map = await SVGScene.from("/map.svg");
-            if (cancelled) return;
-            const bounds = map.getLocalBounds();
-            sceneNode.addChild(map);
-
-            const viewport = new Viewport({
-              screenWidth: app.screen.width,
-              screenHeight: app.screen.height,
-              worldWidth: bounds.width,
-              worldHeight: bounds.height,
-              events: app.renderer.events,
-              passiveWheel: false,
-              stopPropagation: true,
-            });
-            viewport.drag().pinch().wheel();
-            app.stage.addChild(viewport);
-            viewport.addChild(sceneNode);
-            observePane(container, app, viewport);
-
-            newViewers[egoName][label] = {
-              app,
-              viewport,
-              sceneNode,
-              egoTexture,
-            };
+            const viewer = await createReplayerScene(app, () => cancelled);
+            if (!viewer) return;
+            observePane(container, app, viewer.viewport);
+            newViewers[egoName][label] = viewer;
           }
         }
         function syncViewportTransform(master: Viewport, target: Viewport) {
@@ -1662,32 +1605,10 @@ const Replayer = () => {
         apps.push(app);
         app.canvas.addEventListener("wheel", preventPageScroll, { passive: false });
 
-        const sceneNode = new Container();
-        sceneNode.scale.y = -1;
-        const map = await SVGScene.from("/map.svg");
-        if (cancelled) return;
-        const bounds = map.getLocalBounds();
-        sceneNode.addChild(map);
-
-        const viewport = new Viewport({
-          screenWidth: app.screen.width,
-          screenHeight: app.screen.height,
-          worldWidth: bounds.width,
-          worldHeight: bounds.height,
-          events: app.renderer.events,
-          passiveWheel: false,
-          stopPropagation: true,
-        });
-        viewport.drag().pinch().wheel();
-        app.stage.addChild(viewport);
-        viewport.addChild(sceneNode);
-        observePane(container, app, viewport);
-
-        setViewers({
-          main: {
-            main: { app, viewport, sceneNode, egoTexture },
-          },
-        });
+        const viewer = await createReplayerScene(app, () => cancelled);
+        if (!viewer) return;
+        observePane(container, app, viewer.viewport);
+        setViewers({ main: { main: viewer } });
       }
       // console.log("REDRAWHANDLED TO TRUE");
       // dispatch(batchSlice.actions.setReplayerRedrawHandled(true));
@@ -1708,7 +1629,7 @@ const Replayer = () => {
   }, [canvasLayoutKey, useClusterCanvases, timeOrS]);
   useEffect(() => {
     const handleKeyPress = (event: KeyboardEvent) => {
-      if (event.code !== "Space" || event.repeat || event.defaultPrevented ||
+      if (comparisonMode || event.code !== "Space" || event.repeat || event.defaultPrevented ||
         chat.open || askMenu || timeOrS !== "time" ||
         (motionLoading && store.getState().batch.clipPaused) ||
         (event.target instanceof Element && event.target.closest(
@@ -1723,7 +1644,7 @@ const Replayer = () => {
     return () => {
       window.removeEventListener("keydown", handleKeyPress);
     };
-  }, [askMenu, chat.open, dispatch, motionLoading, timeOrS]);
+  }, [askMenu, chat.open, comparisonMode, dispatch, motionLoading, timeOrS]);
 
   useEffect(() => {
     globalStorage.ITRI.trialIdForS =
@@ -1797,14 +1718,14 @@ const Replayer = () => {
         } = {};
 
         const egoTrajectories = trajectories[egoName] ?? {};
-        const filteredSet = new Set((filteredTrialIds ?? []).map(String));
+        const replayIds = new Set((searchSelection ?? filteredTrialIds ?? []).map(String));
         for (const [trialIndex, [trialId, trajectory]] of Object.entries(
           egoTrajectories,
         ).entries()) {
           if (
-            trajectoryAnalysis != null &&
-            filteredSet.size !== 0 &&
-            !filteredSet.has(String(trialId))
+            (trajectoryAnalysis != null || searchSelection != null) &&
+            replayIds.size !== 0 &&
+            !replayIds.has(String(trialId))
           ) {
             continue;
           }
@@ -1838,9 +1759,9 @@ const Replayer = () => {
           egoTrajectories,
         ).entries()) {
           if (
-            trajectoryAnalysis != null &&
-            filteredSet.size !== 0 &&
-            !filteredSet.has(String(trialId))
+            (trajectoryAnalysis != null || searchSelection != null) &&
+            replayIds.size !== 0 &&
+            !replayIds.has(String(trialId))
           ) {
             continue;
           }
@@ -1953,31 +1874,14 @@ const Replayer = () => {
               width = width == 0 ? 2.2 : width;
               length = length == 0 ? 5.14 : length;
 
-              // let agentGraphic: Graphics | Sprite = new Graphics();
-              let agentGraphic: Graphics | Sprite = new Sprite(Texture.WHITE);
-              let sprite: Sprite | undefined = undefined;
+              const agentGraphic = createReplayerVehicle(null, color.hex(), length, width, alpha);
+              let sprite: Sprite | undefined;
               if (agentName === "Ego") {
-                sprite = new Sprite(viewer.egoTexture);
-                // sprite.zIndex = 5;
-                sprite.alpha = alpha;
-                sprite.tint = color.hex();
-                sprite.width = length;
-                sprite.height = width;
-                sprite.anchor.set(0.5);
-                // sprite.pivot.set(length / 2, width / 2);
-                sprite.position.set(x, y);
-                sprite.rotation = yaw + 3.14;
+                sprite = createReplayerVehicle(viewer.egoTexture, color.hex(), length, width, alpha);
+                setReplayerVehiclePose(sprite, x, y, yaw, true);
                 shapes.addChild(sprite);
-                // Camera follow is applied after all trials are built (focus trial).
               } else {
-                agentGraphic.width = width;
-                agentGraphic.height = length;
-
-                agentGraphic.tint = color.hex();
-                agentGraphic.alpha = alpha;
-                agentGraphic.anchor.set(0.5);
-                agentGraphic.position.set(x, y);
-                agentGraphic.rotation = yaw + 3.14 / 2;
+                setReplayerVehiclePose(agentGraphic, x, y, yaw, false);
                 shapes.addChild(agentGraphic);
               }
 
@@ -2158,6 +2062,7 @@ const Replayer = () => {
     clusteringResult,
     clusterInfo,
     filteredTrialIds,
+    searchSelection,
     // colorMode,
   ]);
 
@@ -2242,9 +2147,11 @@ const Replayer = () => {
         const viewer = viewers?.[egoName]?.[viewerName];
         if (!layer || layer.destroyed || !viewer) continue;
         const { app, viewport, sceneNode } = viewer;
-        const chosen = activeTimeline ? annotationsByTrial[activeTimeline.trialId] : undefined;
-        const fallback = Object.values(annotationsByTrial).find((item) => pane.agentsData[String(item.trial_id)]);
-        const document = chosen && pane.agentsData[String(chosen.trial_id)] ? chosen : fallback;
+        const panelTimeline = timelinesByPanel.find((entry) => entry.key === `${egoName}:${viewerName}`)
+          ?? (viewerName === "main" ? timelinesByPanel.find((entry) => pane.agentsData[entry.active.trialId]) : undefined);
+        const document = panelTimeline
+          ? annotationsByTrial[panelTimeline.active.trialId]
+          : Object.values(annotationsByTrial).find((item) => pane.agentsData[String(item.trial_id)]);
         const trial = document && pane.agentsData[String(document.trial_id)];
         const records = document?.annotations ?? [];
         let previousTransform = "";
@@ -2257,6 +2164,7 @@ const Replayer = () => {
           previousTransform = transform;
           for (const child of layer.removeChildren()) child.destroy({ children: true });
           app.canvas.dataset.actionLabels = "";
+          app.canvas.dataset.analysisTrial = document?.trial_id ?? "";
           if (!showActorCards || timeOrS !== "time" || !document || !trial) return;
           // Reserve the top row for Replayer controls and the optional summary.
           const occupied = [48, 48];
@@ -2349,7 +2257,7 @@ const Replayer = () => {
       }
     }
     return () => cleanup.forEach((remove) => remove());
-  }, [annotationsByTrial, activeTimeline, batchId, displayTimeSec, timeOrS, viewerData, viewers, selectedTrialIds, showActorCards, actorCardSide]);
+  }, [annotationsByTrial, timelinesByPanel, batchId, displayTimeSec, timeOrS, viewerData, viewers, showActorCards, actorCardSide]);
 
   // Recenter on the focus ego when the right-click trace target changes (paused).
   useEffect(() => {
@@ -2535,6 +2443,7 @@ const Replayer = () => {
                   minHeight: 0,
                   height: "100%",
                   position: "relative",
+                  isolation: "isolate",
                 }}
                 alignItems="stretch"
               >
@@ -2558,19 +2467,7 @@ const Replayer = () => {
                   ></canvas>
                 </Stack>
 
-                {/* Colored border framing the ENTIRE cluster window. */}
-                <Stack
-                  sx={{
-                    boxShadow: `inset 0px 0px 0px 10px ${color}`,
-                    position: "absolute",
-                    width: "100%",
-                    height: "99.9%",
-                    zIndex: 10,
-                    top: 0,
-                    left: 0,
-                    pointerEvents: "none",
-                  }}
-                />
+                <ReplayerFrameBorder color={color} />
 
                 {/* Caption selector (top-right) + text box below; Motive button bottom-right.
                     Size to content with maxHeight (do NOT pin top+bottom — that stretched a
@@ -2579,7 +2476,7 @@ const Replayer = () => {
                   const panelKey = `${egoName}:${label}`;
                   const captionOptions = listClusterCaptions(egoName, label);
                   const panelCaption = getClusterCaption(egoName, label);
-                  if (!showClusterSummary || !panelCaption || timeOrS !== "time") return null;
+                  if (!showTrialAnalysis || !panelCaption || timeOrS !== "time") return null;
                   const motiveKey = panelKey;
                   const hasSelector = captionOptions.length > 1;
                   const hasMotive = Boolean(panelCaption.motiveSummary);
@@ -2682,7 +2579,7 @@ const Replayer = () => {
         <Box ref={mainCanvasContainerRef} sx={{ position: "absolute", inset: 0, overflow: "hidden" }}>
           <canvas key={`${canvasLayoutKey}:${timeOrS}`} id="replayer-main-main-canvas" ref={canvasRef} style={{ display: "block" }} />
         </Box>
-        {showClusterSummary && firstActiveCaption && timeOrS === "time" && (
+        {showTrialAnalysis && firstActiveCaption && timeOrS === "time" && (
           <>
             <Box
               sx={{
@@ -2759,7 +2656,50 @@ const Replayer = () => {
     (indexedCases.length === 1 ? indexedCases[0][0] : savedEgos.length === 1 ? savedEgos[0][0] : undefined);
   const assessmentRun = assessmentEgo ? clusterAnalysisByEgo?.[assessmentEgo]?.folder : undefined;
   const hasVerifiedAssessmentArchive = pinnedMotion && assessmentEgo === "ITRI";
+  const counterfactualTrial = pinnedMotion && comparisonTrialId &&
+    Object.hasOwn(itriAnalysis?.trials ?? {}, comparisonTrialId) ? comparisonTrialId : null;
+  const avoidabilityScope = batchId && counterfactualTrial
+    ? { batch: batchId, ego: "ITRI" } : undefined;
+  const comparisonId = comparisonMode?.trialId;
+  const comparisonCluster = comparisonId ? captionTrialClusterLabel("ITRI", comparisonId) : null;
+  const comparisonColor = comparisonCluster == null ? undefined : clusterInfo?.ITRI?.[comparisonCluster]?.color;
+  const comparisonCaption = comparisonCluster == null ? null : getClusterCaption("ITRI", comparisonCluster);
+  const savedComparisonEvents = comparisonId ? trialTimelines[comparisonId] : undefined;
+  const comparisonAnnotations = comparisonId ? annotationsByTrial[comparisonId]?.annotations : undefined;
+  const comparisonEvents = savedComparisonEvents?.length
+    ? savedComparisonEvents.map(({ time_s, label }) => ({ t: time_s, text: label }))
+    : comparisonAnnotations?.length
+      ? comparisonAnnotations.filter((item) => item.actor.name === "Ego" || item.verb === "collision" || item.verb === "conflict")
+        .map((item) => ({ t: item.start_time, text: `${item.actor.name} · ${item.short_label}` }))
+      : comparisonCaption?.trialId === comparisonId ? getTimedEvents(comparisonCaption?.summary) : [];
+  const closeComparison = () => {
+    setComparisonMode(null);
+    requestAnimationFrame(() => comparisonEntry.current?.focus());
+  };
   return (
+    <>
+    {comparisonMode && (
+      <Stack component="section" aria-labelledby="replayer-avoidability-title"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) closeComparison();
+        }}
+        sx={{
+          height: "100%", minWidth: 0, minHeight: 0,
+          bgcolor: "background.paper", overflow: "hidden",
+        }}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}
+          sx={{ px: 2, py: 1, flexShrink: 0, borderBottom: 1, borderColor: "divider" }}>
+          <Typography id="replayer-avoidability-title" component="h2" variant="h6">
+            Collision Avoidability Analysis · Trial {comparisonMode.trialId}
+          </Typography>
+          <Button size="small" autoFocus onClick={closeComparison}>Exit comparison</Button>
+        </Stack>
+        <TrialReplay trialId={comparisonMode.trialId} scope={comparisonMode.scope}
+          initialTime={comparisonMode.startTime}
+          recordedColor={comparisonColor} recordedCluster={comparisonCluster ?? undefined}
+          recordedEvents={comparisonEvents} />
+      </Stack>
+    )}
     <Stack
       component="div"
       ref={containerRef}
@@ -2771,7 +2711,7 @@ const Replayer = () => {
         dispatch(batchSlice.actions.setClipPaused(true));
         setAskMenu({ left: event.clientX, top: event.clientY, prompt });
       }}
-      sx={{ width: "100%", height: "100%", overflow: "hidden" }}
+      sx={{ width: "100%", height: "100%", overflow: "hidden", display: comparisonMode ? "none" : undefined }}
       onMouseEnter={() => {
         if (!trajectoryAnalysis) {
           return;
@@ -2785,6 +2725,15 @@ const Replayer = () => {
         dispatch(interactionSlice.actions.record(panelName + ".mouse_leave"));
       }}
     >
+      {counterfactualTrial && avoidabilityScope && (
+        <Box sx={{ px: 1, flexShrink: 0 }}>
+          <Button ref={comparisonEntry} size="small" onClick={() => {
+            dispatch(batchSlice.actions.setClipPaused(true));
+            setComparisonMode({ trialId: counterfactualTrial, scope: avoidabilityScope,
+              startTime: timeOrS === "time" ? currentPlayhead() : undefined });
+          }}>Collision Avoidability Analysis</Button>
+        </Box>
+      )}
       <Box sx={{ display: "flex", flex: 1, minHeight: 0, flexDirection: "row" }}>
         <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>{canvases}</Stack>
         {showConditional && <Stack component="aside" aria-label="Liability attribution" spacing={1.5}
@@ -2858,8 +2807,8 @@ const Replayer = () => {
           <ToggleButton value="left">Left</ToggleButton>
           <ToggleButton value="right">Right</ToggleButton>
         </ToggleButtonGroup>}
-        <ToggleButton size="small" value="cluster-summary" selected={showClusterSummary}
-          onChange={() => setShowClusterSummary((visible) => !visible)}>Cluster summary</ToggleButton>
+        <ToggleButton size="small" value="trial-analysis" selected={showTrialAnalysis}
+          onChange={() => setShowTrialAnalysis((visible) => !visible)}>Trial analysis</ToggleButton>
       </Stack>
       <Stack
         sx={{
@@ -2881,109 +2830,44 @@ const Replayer = () => {
               durationMode == "full" || showFullTimeline ? "none" : "inherit",
           }}
         />
-        {timelineOptions.length > 0 && <Stack direction="row" alignItems="center" gap={1} sx={{ px: 1, pt: 0.5, flexWrap: "wrap" }}>
-          {enabledTimelines.map((option) => <Stack key={option.trialId} direction="row" alignItems="center" gap={0.5}>
-            <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: option.color, boxShadow: "0 0 0 1px rgba(0,0,0,0.35)" }} />
-            <Typography variant="caption">{option.clusterLabel ? `C${option.clusterLabel} · ` : ""}Trial {option.trialId}{option.medoid ? " (medoid)" : ""}</Typography>
-          </Stack>)}
-          <Button size="small" endIcon={<ArrowDropDown />}
-            aria-haspopup="menu" aria-expanded={Boolean(timelineMenu)} onClick={(event) => setTimelineMenu(event.currentTarget)}>
-            Timelines
-          </Button>
-        </Stack>}
-        <Menu anchorEl={timelineMenu} open={Boolean(timelineMenu)} onClose={() => setTimelineMenu(null)}>
-          {timelineOptions.map((option, index) => {
-            const showCluster = index === 0 || timelineOptions[index - 1].clusterLabel !== option.clusterLabel;
-            return [
-              showCluster ? <ListSubheader key={`cluster-${option.clusterLabel || "trial"}`} sx={{ lineHeight: "32px" }}>
-                {option.clusterLabel ? `Cluster ${option.clusterLabel}` : "Trial"}
-              </ListSubheader> : null,
-              <MenuItem key={option.trialId} onClick={() => setTimelineEnabled((current) => ({
-                ...current, [option.trialId]: !current[option.trialId],
-              }))}>
-                <Checkbox size="small" checked={!!timelineEnabled[option.trialId]} tabIndex={-1}
-                  sx={{ p: 0.5, mr: 1, pointerEvents: "none" }} />
-                <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: option.color, mr: 1 }} />
-                Trial {option.trialId}{option.medoid ? " · medoid" : ""}
-              </MenuItem>,
-            ];
-          })}
-        </Menu>
-        <Box sx={{ position: "relative", width: "99%", minHeight: 28 }}>
-          <Slider
-            aria-label={timeOrS === "time" ? "Replay time" : "Replay distance"}
-            value={timeOrS === "time"
-              ? (timelineMaxSec > 0 ? Math.min(100, (displayTimeSec / timelineMaxSec) * 100) : 0)
-              : sliderSRatio * 100}
-            sx={{ width: "100%", p: 0 }}
-            step={0.001}
-            max={100}
-            onChange={(_, value) => {
-              if (typeof value !== "number") return;
-              if (timeOrS === "time") {
-                if (timelineMaxSec <= 0) return;
-                dispatch(interactionSlice.actions.record(panelName + ".time_slider"));
-                seekTo((value / 100) * timelineMaxSec);
-              } else {
-                setSliderSRatio(value / 100);
-              }
-            }}
-          />
-          {timeOrS === "time" && timelineMaxSec > 0 && timelineMarkers.length > 0 && (
-            <Box
-              sx={{
-                position: "absolute",
-                inset: 0,
-                pointerEvents: "none",
-                zIndex: 2,
-              }}
-            >
-              {timelineMarkers.map((marker) => (
-                <Tooltip
-                  key={marker.key}
-                  title={marker.kind === "selected-trial" ? `${marker.title} · ${marker.t.toFixed(2)} s · ${marker.text}` : `${marker.t.toFixed(2)} s`}
-                  placement="top"
-                >
-                  <Box
-                    component="button"
-                    type="button"
-                    aria-label={`Jump to ${marker.t.toFixed(2)} seconds${marker.kind === "selected-trial" ? `: ${marker.text}` : ""}`}
-                    onClick={() => seekTo(Math.min(marker.t, timelineMaxSec))}
-                    sx={{
-                      position: "absolute",
-                      left: `${Math.min(
-                        99,
-                        Math.max(0, (marker.t / timelineMaxSec) * 99),
-                      )}%`,
-                      top: "50%",
-                      width: 12,
-                      height: 12,
-                      p: 0,
-                      borderRadius: marker.shape === "circle" ? "50%" : "2px",
-                      border: "2px solid white",
-                      bgcolor: marker.color,
-                      boxShadow: "0 0 0 1px rgba(0,0,0,0.45)",
-                      cursor: "pointer",
-                      pointerEvents: "auto",
-                      "&:hover": {
-                        transform: `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px)) ${
-                          marker.shape === "diamond" ? "rotate(45deg) " : ""
-                        }scale(1.35)`,
-                      },
-                      transform:
-                        marker.shape === "diamond"
-                          ? `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px)) rotate(45deg)`
-                          : `translate(-50%, calc(-50% + ${(marker.lane - (marker.laneSpan - 1) / 2) * 10}px))`,
-                    }}
-                  />
-                </Tooltip>
-              ))}
-            </Box>
-          )}
-        </Box>
-        {pausedTrialEvent && <Typography variant="caption" sx={{ px: 1 }}>
-          {pausedTrialEvent.title} · {pausedTrialEvent.t.toFixed(2)} s · {pausedTrialEvent.text}
-        </Typography>}
+        <ReplayerTimeline
+          ariaLabel={timeOrS === "time" ? "Replay time" : "Replay distance"}
+          value={timeOrS === "time" ? Math.min(displayTimeSec, timelineMaxSec) : sliderSRatio * 100}
+          end={timeOrS === "time" ? timelineMaxSec || 1 : 100}
+          width="99%"
+          step={timeOrS === "time" ? (timelineMaxSec || 1) / 100_000 : 0.001}
+          markers={timeOrS === "time" && timelineMaxSec > 0 ? sharedMarkers : undefined}
+          onSeek={(value) => {
+            if (timeOrS === "time") {
+              if (timelineMaxSec <= 0) return;
+              dispatch(interactionSlice.actions.record(panelName + ".time_slider"));
+              seekTo(value);
+            } else {
+              setSliderSRatio(value / 100);
+            }
+          }}
+        />
+        {timeOrS === "time" && timelineMaxSec > 0 && timelinesByPanel.map(({ key, clusterLabel, active, options }) => {
+          const clusterTitle = `C${clusterLabel}`;
+          return (
+            <Stack key={key} role="group" aria-label={`Cluster ${clusterLabel} analysis timeline`}
+              spacing={0.5} sx={{ px: 1, pt: 0.5, pb: 1 }}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: active.color }} />
+                <Typography variant="caption">{clusterTitle}</Typography>
+                {options.length > 1 ? (
+                  <TextField select size="small" label={`${clusterTitle} analysis trial`} value={active.trialId}
+                    onChange={(event) => setTimelineTrialByPanel((current) => ({ ...current, [key]: event.target.value }))}
+                    sx={{ minWidth: 155 }}>
+                    {options.map((option) => <MenuItem key={option.trialId} value={option.trialId}>
+                      Trial {option.trialId}{option.medoid ? " (medoid)" : ""}
+                    </MenuItem>)}
+                  </TextField>
+                ) : <Typography variant="caption">Trial {active.trialId}{active.medoid ? " (medoid)" : ""}</Typography>}
+              </Stack>
+            </Stack>
+          );
+        })}
         <Stack direction="row" alignItems="center" sx={{ width: "100%", pr: 1 }}>
           {timeOrS === "time" ? (
             <>
@@ -3140,6 +3024,7 @@ const Replayer = () => {
         </Menu>
       </Stack>
     </Stack>
+    </>
   );
 };
 
