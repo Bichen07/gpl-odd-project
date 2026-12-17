@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { allocationIndex } from "./allocationIndex";
 import { combinedLiabilityEvidence, measureReplayContact, replayRuleContradictions, validateCombinedLiability, validateModelLiability } from "./modelLiability";
-import { renderTrialYaml, type SelectedAnalysis } from "./selectedAnalysis";
+import { renderTrialYaml, validateMedoidTimeline, type SelectedAnalysis } from "./selectedAnalysis";
 import { parse } from "yaml";
 
 test("combined review uses the full allocation index and rejects unbound output", () => {
@@ -58,14 +58,17 @@ test("combined review uses the full allocation index and rejects unbound output"
   const preserved = renderTrialYaml(null, selected, undefined, pythonYaml);
   assert.equal(parse(preserved).motive_summary, "Preserve this scalar style");
   assert.match(preserved, /# model\nmotive_summary:/);
-  assert.equal(parse(renderTrialYaml(original, selected, undefined, pythonYaml)).motive_summary, "Original");
+  assert.equal(parse(renderTrialYaml(original, selected, undefined, pythonYaml)).motive_summary, "Preserve this scalar style");
   const priced = renderTrialYaml(output, selected, { Prompt: 115818, Completion: 8938, Total: 124756, USD: 0.0160508 });
   assert.equal(parse(priced).llm_meta.token_usage.USD, 0.016051);
   assert.equal(parse(priced).motive_summary, "Original");
   const stale = "agent_interactions: []\ndecision_timeline: []\nmotive_summary: Original\nopen_questions: []\nconflict_metrics:\n  peak_t: 18.84\n  brake_t: 5.4\n  impact:\n    t: 18.84\ntrial_id: '1'\nclip_start_esmini_s: 0.1\ntime_origin: payload_observation_clip\nliability_analysis:\n  status: insufficient_evidence\n";
-  const freshPack = "agent_interactions: []\ndecision_timeline: []\nmotive_summary: Fresh\nopen_questions: []\nconflict_metrics:\n  peak_t: 18.94\n  brake_t: 5.5\n  impact:\n    t: 18.94\ntrial_id: '1'\nclip_start_esmini_s: 0\ntime_origin: payload_observation_clip\n";
+  const freshPack = "agent_interactions: []\ndecision_timeline:\n- timestamp: 5.5\n  description: Ego brakes\n  actor: Ego\n  related_agents: [CuttingIn]\nmotive_summary: Fresh\nopen_questions: []\nconflict_metrics:\n  peak_t: 18.94\n  brake_t: 5.5\n  impact:\n    t: 18.94\ntrial_id: '1'\nclip_start_esmini_s: 0\ntime_origin: payload_observation_clip\n";
   const corrected = parse(renderTrialYaml(stale, selected, undefined, freshPack));
-  assert.equal(corrected.motive_summary, "Original");
+  assert.equal(corrected.motive_summary, "Fresh");
+  assert.deepEqual(corrected.decision_timeline[0], {
+    timestamp: 5.5, description: "Ego brakes", actor: "Ego", related_agents: ["CuttingIn"],
+  });
   assert.equal(corrected.conflict_metrics.peak_t, 18.94);
   assert.equal(corrected.conflict_metrics.brake_t, 5.5);
   assert.equal(corrected.conflict_metrics.impact.t, 18.94);
@@ -74,6 +77,40 @@ test("combined review uses the full allocation index and rejects unbound output"
   assert.equal(newOutput.facts, undefined);
   assert.equal(newOutput.clock, undefined);
   assert.equal(Object.keys(newOutput).at(-1), "liability_analysis");
+});
+
+test("a notes-only event keeps every note and stores no vehicle list", () => {
+  const timeline = validateMedoidTimeline({ decision_timeline: [{
+    timestamp: 12,
+    agent_notes: [
+      { agent: "Ego", note: "Ego contacts CuttingIn because the gap is closed." },
+      { agent: "CuttingIn", note: "CuttingIn contacts Ego while alongside." },
+    ],
+  }] }, 0, 12, 12);
+  assert.equal(timeline?.[0].actor, undefined);
+  assert.equal(timeline?.[0].related_agents, undefined);
+  assert.deepEqual(timeline?.[0].agent_notes, [
+    { agent: "Ego", note: "Ego contacts CuttingIn because the gap is closed." },
+    { agent: "CuttingIn", note: "CuttingIn contacts Ego while alongside." },
+  ]);
+});
+
+test("a sparse timeline keeps only notes for involved vehicles", () => {
+  const timeline = validateMedoidTimeline({ decision_timeline: [{
+    timestamp: 12,
+    description: "Ego and CuttingIn make contact.",
+    actor: null,
+    related_agents: ["Ego", "CuttingIn"],
+    agent_notes: [
+      { agent: "Ego", note: "Contact with CuttingIn" },
+      { agent: "Parking", note: "Stopped" },
+      { agent: "CuttingIn", note: "Contact with Ego" },
+    ],
+  }] }, 0, 12, 12);
+  assert.deepEqual(timeline?.[0].agent_notes, [
+    { agent: "Ego", note: "Contact with CuttingIn" },
+    { agent: "CuttingIn", note: "Contact with Ego" },
+  ]);
 });
 
 test("a model share is kept only when it matches one index row", () => {

@@ -2,6 +2,7 @@
 
 import ast
 import csv
+import json
 import math
 from dataclasses import dataclass
 import re
@@ -34,6 +35,22 @@ _RELATIVE = {
 }
 _ELEMENT = {"act": "Act", "event": "Event", "action": "Action", "maneuver": "Maneuver"}
 _ALIASES = {"Opposite": "Oncoming", "Oncoming": "Opposite"}
+_CLOSED_LOOP = {
+    "externalController", "ACCController", "ALKSController",
+    "ALKS_R157SM_Controller", "ECE_ALKS_RefDriverController",
+}
+_CONDITION = {
+    "SimulationTimeCondition": "simulation time",
+    "ReachPositionCondition": "reaching a position",
+    "DistanceCondition": "distance along the route",
+    "RelativeDistanceCondition": "gap to another vehicle",
+    "TimeHeadwayCondition": "time headway",
+    "TimeToCollisionCondition": "time to collision",
+    "TraveledDistanceCondition": "traveled distance",
+    "SpeedCondition": "speed",
+    "StoryboardElementStateCondition": "a storyboard element state",
+}
+_RECORDS = Path(__file__).resolve().parents[3] / "simulation/ros/.cache/scenario_search/records"
 
 
 def tag(element):
@@ -334,3 +351,182 @@ def inspect_scenario(path, samples):
     else:
         note = "The filled scenario gives the other vehicles absolute speeds and routes. No motion action waits on Ego."
     return TrafficScript(earliest, note, payload)
+
+
+def _controller(obj):
+    for element in obj.iter():
+        if tag(element) == "CatalogReference" and element.get("catalogName") == "ControllerCatalog":
+            mode = next((child.get("value") for child in element.iter()
+                         if tag(child) == "ParameterAssignment" and child.get("parameterRef") == "TestMode"), None)
+            return element.get("entryName") or "", mode
+        if tag(element) == "Controller" and element.get("name"):
+            return element.get("name"), None
+    return None, None
+
+
+def _trigger_phrase(trigger):
+    if trigger is None:
+        return "no start condition"
+    phrases = []
+    for element in trigger.iter():
+        label = _CONDITION.get(tag(element))
+        if not label:
+            continue
+        detail = ", ".join(f"{key} {element.get(key)}" for key in (
+            "entityRef", "value", "rule", "relativeDistanceType", "storyboardElementRef", "state",
+        ) if element.get(key))
+        phrases.append(f"{label} ({detail})" if detail else label)
+    return "; ".join(phrases) if phrases else "a start condition with no named clock, position, or gap"
+
+
+def _motion_phrase(event):
+    names = []
+    for element in event.iter():
+        name = tag(element)
+        if name in _MOTION or name in ("RelativeTargetSpeed", "RelativeTargetLane"):
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def control_records(path):
+    """Return (name, status, detail) for every entity in one OpenSCENARIO file."""
+    root = ET.parse(path).getroot()
+    entities = {}
+    for obj in root.iter():
+        if tag(obj) != "ScenarioObject" or not obj.get("name"):
+            continue
+        controller, mode = _controller(obj)
+        entities[obj.get("name")] = {"controller": controller, "test_mode": mode, "motions": []}
+    for group in root.iter():
+        if tag(group) != "ManeuverGroup":
+            continue
+        actors = [item.get("entityRef") for item in children(group, "Actors")
+                  for item in children(item, "EntityRef") if item.get("entityRef")]
+        for event in group.iter():
+            if tag(event) != "Event":
+                continue
+            motions = _motion_phrase(event)
+            if not motions:
+                continue
+            trigger = next((child for child in event if tag(child) == "StartTrigger"), None)
+            sentence = f"{', '.join(motions)}, starts when {_trigger_phrase(trigger)}"
+            for actor in actors:
+                entities.setdefault(actor, {"controller": None, "test_mode": None, "motions": []})
+                entities[actor]["motions"].append(sentence)
+    records = []
+    for name, info in entities.items():
+        controller = info["controller"]
+        if controller in _CLOSED_LOOP:
+            status = "closed_loop"
+        elif info["motions"] or controller:
+            status = "storyboard"
+        else:
+            status = "stationary"
+        detail = [f"controller {controller}" if controller else "no controller"]
+        if info["test_mode"] is not None:
+            detail.append(f"TestMode {info['test_mode']}")
+        if info["motions"]:
+            detail.append("; ".join(info["motions"]))
+        elif status == "stationary":
+            detail.append("no motion action")
+        records.append((name, status, ", ".join(detail)))
+    return records
+
+
+def _names_from_context(context):
+    names = []
+    for line in (context or "").splitlines():
+        if "Agents" not in line or ":" not in line:
+            continue
+        for part in line.split(":", 1)[1].split(","):
+            token = part.strip().split("(")[0].strip().strip("*")
+            if token and token not in names:
+                names.append(token)
+    return names
+
+
+def _pack_names(trial_dir, context):
+    names = []
+    path = Path(trial_dir) / "raw" / "cluster.json"
+    if path.is_file():
+        try:
+            scene = json.loads(path.read_text(encoding="utf-8")).get("scene") or {}
+            for agent in scene.get("agents") or []:
+                name = str((agent or {}).get("name") or "").strip()
+                if name and name not in names:
+                    names.append(name)
+        except (OSError, ValueError, TypeError):
+            pass
+    for name in _names_from_context(context):
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _trial_index(trial_dir):
+    path = Path(trial_dir) / "raw" / "cluster.json"
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    recording = doc.get("recording") or {}
+    medoid = doc.get("medoid") or {}
+    value = recording.get("trial_index", medoid.get("trial_index"))
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _named(name, known):
+    return name in known or _ALIASES.get(name) in known
+
+
+def agent_control_markdown(trial_dir, context="", records_dir=None):
+    """One status line per agent, for the trial context the model already reads."""
+    records_dir = Path(records_dir) if records_dir is not None else _RECORDS
+    names = _pack_names(trial_dir, context)
+    index = _trial_index(trial_dir)
+    lines = ["## Agent control", ""]
+    if index is None:
+        lines.append("No scenario index was recorded. Every agent is `unknown`.")
+        for name in names or ["Ego"]:
+            lines.append(f"- {name}: `unknown`. No controller or start condition was supplied.")
+        return "\n".join(lines)
+    path = records_dir / f"scenario_{index}.xosc"
+    if not path.is_file():
+        lines.append(
+            f"The filled scenario scenario_{index}.xosc was not available. "
+            "Agents other than Ego are `unknown`."
+        )
+        shown = list(names)
+        if "Ego" not in shown:
+            shown.insert(0, "Ego")
+        for name in shown:
+            if name == "Ego":
+                lines.append(
+                    "- Ego: `closed_loop`. controller externalController. "
+                    "This catalog gives Ego that controller. The filled file for this trial is missing, "
+                    "so Ego's start conditions are not copied from it."
+                )
+            else:
+                lines.append(
+                    f"- {name}: `unknown`. No controller or start condition was supplied. "
+                    "Do not invent a trigger from the trajectory."
+                )
+        return "\n".join(lines)
+    records = control_records(path)
+    known = {name for name, _, _ in records}
+    lines.append(
+        f"Read from scenario_{index}.xosc. Use the status on each line. "
+        "Do not infer a different status from the motion."
+    )
+    for name, status, detail in records:
+        lines.append(f"- {name}: `{status}`. {detail}.")
+    for name in names:
+        if not _named(name, known):
+            lines.append(f"- {name}: `unknown`. The scenario file does not name this agent.")
+    return "\n".join(lines)

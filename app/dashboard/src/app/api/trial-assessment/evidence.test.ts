@@ -122,7 +122,11 @@ test("selected trial requires the shared medoid timeline shape and verified outc
     timestamp, description: timestamp === 6 ? "CuttingIn side-swipes Ego" : "Ego slows down",
   }));
   assert.deepEqual(validateMedoidTimeline({ decision_timeline }, 0, 8, 6)?.map(({ time_s }) => time_s), [0, 1, 2, 3, 4, 5, 6]);
-  assert.equal(validateMedoidTimeline({ decision_timeline: decision_timeline.slice(-2) }, 0, 8, 6), null);
+  assert.deepEqual(validateMedoidTimeline({ decision_timeline: decision_timeline.slice(-2) }, 0, 8, 6)?.map(({ time_s }) => time_s), [5, 6]);
+  const tooMany = Array.from({ length: 16 }, (_, timestamp) => ({
+    timestamp, description: timestamp === 15 ? "CuttingIn side-swipes Ego" : "Ego slows down",
+  }));
+  assert.equal(validateMedoidTimeline({ decision_timeline: tooMany }, 0, 15, 15), null);
   assert.equal(validateMedoidTimeline({ decision_timeline }, 0, 8, 7), null);
   assert.equal(validateMedoidTimeline({ decision_timeline: [decision_timeline[0], ...decision_timeline] }, 0, 8, 6), null);
 });

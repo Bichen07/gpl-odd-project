@@ -360,13 +360,21 @@ export default function SplitCardsPanel({
                     <Box key={i} sx={{ pl: 1, borderLeft: "2px solid", borderColor: "divider" }}>
                       <Typography variant="caption" color="text.secondary">
                         t={fmtNum(ev.timestamp ?? ev.t, 2)}s
-                        {ev.motive != null &&
-                        String(ev.motive) !== "" &&
-                        String(ev.motive) !== "null"
-                          ? ` · ${String(ev.motive)}`
+                        {typeof ev.actor === "string" && ev.actor ? ` · ${ev.actor}` : ""}
+                        {Array.isArray(ev.related_agents) && ev.related_agents.length
+                          ? ` with ${ev.related_agents.map(String).join(", ")}`
                           : ""}
                       </Typography>
-                      <Typography variant="body2">{String(ev.description ?? "")}</Typography>
+                      {Array.isArray(ev.agent_notes) && ev.agent_notes.length > 0 && (
+                        <Typography variant="body2" display="block">
+                          {ev.agent_notes.map((note) => {
+                            const row = note as { agent?: unknown; note?: unknown };
+                            const card = typeof row.note === "string" ? row.note.replace(/\s+/g, " ").trim() : "";
+                            return typeof row.agent === "string" && card
+                              ? `${row.agent}: ${card}` : "";
+                          }).filter(Boolean).join(" · ")}
+                        </Typography>
+                      )}
                     </Box>
                   ),
                 )}

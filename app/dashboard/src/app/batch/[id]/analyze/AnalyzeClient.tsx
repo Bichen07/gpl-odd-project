@@ -168,6 +168,7 @@ export default function AnalyzeClient({
   const reloadConfig = useCallback(async () => {
     const res = await fetch(
       `/api/cluster-analyze?batchId=${encodeURIComponent(batchId)}&k=${encodeURIComponent(k)}&s=${encodeURIComponent(s)}`,
+      { cache: "no-store" },
     );
     const data = await res.json();
     if (!res.ok) {
@@ -188,6 +189,12 @@ export default function AnalyzeClient({
     applyConfig(data as Config);
   }, [applyConfig, batchId, k, s]);
 
+  useEffect(() => {
+    const refresh = () => { void reloadConfig().catch(() => {}); };
+    window.addEventListener("gpl-odd-trial-analysis-saved", refresh);
+    return () => window.removeEventListener("gpl-odd-trial-analysis-saved", refresh);
+  }, [reloadConfig]);
+
   // Load evaluation configs
   useEffect(() => {
     if (!batchId) return;
@@ -204,6 +211,7 @@ export default function AnalyzeClient({
         setLoadError(null);
         const res = await fetch(
           `/api/cluster-analyze?batchId=${encodeURIComponent(batchId)}&k=${encodeURIComponent(k)}&s=${encodeURIComponent(s)}`,
+          { cache: "no-store" },
         );
         const data = await res.json();
         if (cancelled) return;

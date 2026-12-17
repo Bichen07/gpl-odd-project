@@ -40,8 +40,21 @@ export function normalizeEgoSummary(raw: unknown): EgoEvent[] {
           : rawT != null && !Number.isNaN(Number(rawT))
             ? Number(rawT)
             : null;
-      const text = String(o.description ?? o.text ?? o.summary ?? JSON.stringify(o));
-      return { t, text };
+      const described = [o.description, o.text, o.summary].find((value) => typeof value === "string" && value.trim());
+      const text = typeof described === "string" ? described : "";
+      const related = Array.isArray(o.related_agents)
+        ? o.related_agents.filter((name) => typeof name === "string" && name.trim()).map(String)
+        : [];
+      const notes = Array.isArray(o.agent_notes)
+        ? o.agent_notes.flatMap((entry) => {
+            if (!entry || typeof entry !== "object") return [];
+            const note = entry as { agent?: unknown; note?: unknown };
+            if (typeof note.agent !== "string" || typeof note.note !== "string" || !note.note.trim()) return [];
+            return [{ agent: note.agent, note: note.note.trim() }];
+          })
+        : [];
+      const actor = o.actor === null ? null : typeof o.actor === "string" && o.actor.trim() ? o.actor : undefined;
+      return { t, text, ...(actor !== undefined ? { actor } : {}), ...(related.length ? { related } : {}), ...(notes.length ? { notes } : {}) };
     }
     const s = String(e);
     const m = s.match(/(\d+(?:\.\d+)?)/);

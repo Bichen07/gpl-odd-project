@@ -72,6 +72,7 @@ export type TrajectoryResponseData = {
       width?: number;
       length?: number;
       s_ratio: number;
+      speed?: number;
     }[];
   };
 };

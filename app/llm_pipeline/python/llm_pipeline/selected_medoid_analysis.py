@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from math import isfinite
@@ -20,6 +21,33 @@ from .split_analysis import (
 
 def report_stage(stage):
     print(f"assessment-stage:{stage}", file=sys.stderr, flush=True)
+
+
+_CONTACT = re.compile(
+    r"collid|collision|contact|impact|side[- ]?swip|rear[- ]?end|strikes?|hits?|\bmeets\b",
+    re.IGNORECASE,
+)
+
+
+def _ego_note(row):
+    for entry in row.get("agent_notes") or []:
+        if isinstance(entry, dict) and entry.get("agent") == "Ego" and isinstance(entry.get("note"), str):
+            text = " ".join(entry["note"].split()).strip()
+            if text:
+                return text
+    return ""
+
+
+def _fill_timeline_from_notes(timeline):
+    """Require Ego's note. Do not store a shared description or vehicle lists."""
+    for row in timeline:
+        notes = row.get("agent_notes") if isinstance(row, dict) else None
+        if not isinstance(notes, list) or not _ego_note(row):
+            return False
+        row.pop("description", None)
+        row.pop("actor", None)
+        row.pop("related_agents", None)
+    return True
 
 
 def _digest(path):
@@ -192,7 +220,7 @@ def analyze(request, directory):
             sources, rule_images = read_full_rules(Path(scratch))
             prompt = prompt.replace("Author only the keys in the fence below.",
                                     "Use the keys below and append the required liability_analysis mapping.")
-            prompt = prompt.replace("After CoT, ONE YAML fence with **interpretation fields only**.",
+            prompt = prompt.replace("Return ONE YAML fence with **interpretation fields only**.",
                                     "Return one YAML fence with the original interpretation fields followed by liability_analysis.")
             prompt += "\n\n" + _load_template("combined_liability_section.txt")
             action_data = yaml.safe_load((directory / "processed/action.yaml").read_text(encoding="utf-8"))
@@ -207,19 +235,22 @@ def analyze(request, directory):
     except (OSError, ValueError, subprocess.SubprocessError):
         return {"blocked": "The pinned NLIA rule text or diagrams could not be loaded."}
     timeline = parsed.get("decision_timeline") if isinstance(parsed, dict) else None
-    if not isinstance(timeline, list) or not 6 <= len(timeline) <= 15 or any(
+    if isinstance(timeline, list) and not _fill_timeline_from_notes(timeline):
+        return {"blocked": "The single-trial analysis left an event without Ego's note."}
+    if not isinstance(timeline, list) or not 1 <= len(timeline) <= 15 or any(
         not isinstance(row, dict) or type(row.get("timestamp")) not in (int, float)
-        or not isfinite(row["timestamp"]) or not isinstance(row.get("description"), str)
-        or not row["description"].strip()
+        or not isfinite(row["timestamp"]) or not _ego_note(row)
         for row in timeline
     ):
         count = len(timeline) if isinstance(timeline, list) else 0
-        return {"blocked": f"The single-trial analysis returned an invalid timeline ({count} events; expected 6–15)."}
+        return {"blocked": f"The single-trial analysis returned an invalid timeline ({count} events; expected 1–15)."}
     timestamps = [row["timestamp"] for row in timeline]
     if (timestamps[0] < request["start_s"] - .001 or abs(timestamps[-1] - request["end_s"]) > .050001
-        or timestamps[-2] >= request["end_s"] - .01
+        or (len(timestamps) > 1 and timestamps[-2] >= request["end_s"] - .01)
         or any(right - left < .01 for left, right in zip(timestamps, timestamps[1:]))):
         return {"blocked": "The single-trial analysis timeline does not match the replay clock."}
+    if contact is not None and not _CONTACT.search(_ego_note(timeline[-1])):
+        return {"blocked": "The contact event does not name the contact."}
     liability = parsed.get("liability_analysis")
     conflict_metrics = extract_conflict_pack(directory)
     conflict_metrics.update(trial_dir=request.get("trial_directory"), trial_id=trial,

@@ -1,336 +1,204 @@
-import { scaleOrdinal, scaleLog } from "@visx/scale";
-import { LegendOrdinal, LegendItem } from "@visx/legend";
-import { Box, SxProps, Typography } from "@mui/material";
-import { Stack } from "@mui/system";
-import { useTheme } from "@mui/material/styles";
-import { useEffect, useState } from "react";
+import { Box, Stack, Typography } from "@mui/material";
 import chroma from "chroma-js";
-import { toTitleSpaceCase } from "@/app/_shared/utils";
 import { useAppSelector } from "../../../../../redux/hooks";
+import { heatmapAttributeTitle, heatmapImageUrl } from "../../Heatmap/attributes";
 
-const RAD2DEG = 180 / 3.14159265;
+type Range = [number, number];
 
-type Props = {
-  sx?: SxProps;
-  bound: {
-    [attribute: string]: { range: [number, number]; colorscale: chroma.Scale };
-  } | null;
-  filteredAttributes: string[] | null;
+type Scale = {
+  colors: string[];
+  labels: [string, string] | [string, string, string];
+  discrete?: boolean;
+  bins?: string[];
 };
-export default function HeatmapColorscales({
-  sx,
-  bound,
-  filteredAttributes,
-}: Props) {
-  const theme = useTheme();
 
-  const [scales, setScales] = useState<{ [attribute: string]: any }>({});
-  const attributes = useAppSelector((state) => state.batch.attributes);
+const speedColors = [
+  "#f7fbff", "#d6e5f4", "#abcfe5", "#6baed6", "#3787c0", "#105ba4", "#08306b",
+];
 
-  const scaleFactorSize = 500;
-  const scaleFactors = Array.from(
-    { length: scaleFactorSize + 1 },
-    (_, i) => i / scaleFactorSize
-  );
-  const halfScaleFactorSize = scaleFactorSize / 2;
-  const halfScaleFactors = Array.from(
-    { length: halfScaleFactorSize + 1 },
-    (_, i) => i / halfScaleFactorSize
-  );
-  useEffect(() => {
-    if (bound == null || attributes == null) {
-      return;
-    }
-    const updatedScales: typeof scales = {};
-    for (let attribute of attributes) {
-      if (attribute.includes("Theta")) {
-        continue;
-      }
-      if (
-        attribute.includes("RelativeDistance") &&
-        Object.keys(updatedScales).find((v) => v.includes("RelativeDistance"))
-      ) {
-        continue;
-      }
-      if (
-        attribute.includes("Ttc") &&
-        Object.keys(updatedScales).find((v) => v.includes("Ttc"))
-      ) {
-        continue;
-      }
-      if (
-        attribute.includes("Spret") &&
-        Object.keys(updatedScales).find((v) => v.includes("Spret"))
-      ) {
-        continue;
-      }
-      let thresholdScale: any = scaleOrdinal({
-        domain: scaleFactors,
-        range: scaleFactors.map((factor) =>
-          bound[attribute].colorscale(factor).hex()
-        ),
-      });
-      if (
-        attribute.includes("Distance") ||
-        attribute.includes("EgoSpeed") ||
-        attribute.includes("Ttc") ||
-        attribute.includes("Spret")
-      ) {
-        thresholdScale = scaleOrdinal({
-          domain: halfScaleFactors,
-          range: halfScaleFactors.map((factor) =>
-            bound[attribute].colorscale(factor).hex()
-          ),
-        });
-      }
-      if (attribute.includes("RelativeDistance")) {
-        thresholdScale = scaleLog({
-          domain: [0, 1],
-          range: scaleFactors.map((factor) =>
-            bound[attribute].colorscale(factor).hex()
-          ),
-          base: 10,
-        });
-      }
-      updatedScales[attribute] = thresholdScale;
-    }
-    setScales(updatedScales);
-  }, [bound, attributes]);
+// The analyzer's BoundaryNorm selects seven entries from its ten-color map.
+const distanceColors = [
+  "#fcffa4", "#f7d13d", "#ed6925", "#cf4446", "#781c6d", "#4a0c6b", "#000004",
+];
+const distanceBins = ["0", "0.1", "0.3", "1", "3", "10", "≥30"];
+const distanceRanges = ["0–<0.1", "0.1–<0.3", "0.3–<1", "1–<3", "3–<10", "10–<30", "≥30"];
+const hueColors = ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff", "#ff0000"];
+const formatValue = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
-  const getUnit = (attribute: string) => {
-    if (
-      attribute === "speed" ||
-      attribute.includes("Speed") ||
-      attribute.includes("Velocity")
-    ) {
-      return "kph";
-    } else if (attribute.includes("awRate")) {
-      return "deg/s";
-    } else if (attribute.includes("Yaw")) {
-      return "deg";
-    } else if (attribute.includes("Acceleration")) {
-      return "m/s^2";
-    } else if (attribute.includes("Theta")) {
-      return "deg";
-    } else if (attribute.includes("Ttc")) {
-      return "sec";
-    } else if (attribute.includes("Spret")) {
-      return "sec^2";
-    } else {
-      return "m";
-    }
-  };
-  const displayValue = (value: number, attribute: string) => {
-    if (
-      attribute === "speed" ||
-      attribute.includes("Speed") ||
-      attribute.includes("Velocity")
-    ) {
-      return value * 3.6;
-    } else if (
-      attribute === "yawRate" ||
-      attribute.includes("Yaw") ||
-      attribute.includes("Theta")
-    ) {
-      return value * RAD2DEG;
-    } else if (attribute.includes("EgoAcc")) {
-      if (value < -10) {
-        value = -10;
-      }
-      return value;
-    } else {
-      return value;
-    }
-  };
+function heatmapUnit(attribute: string) {
+  if (/Speed|Velocity/i.test(attribute)) return "m/s";
+  if (/Acceleration/i.test(attribute)) return "m/s²";
+  if (/YawRate/i.test(attribute)) return "°/s";
+  if (/Theta|Yaw/i.test(attribute)) return "°";
+  if (/Ttc/i.test(attribute)) return "s";
+  if (/Spret/i.test(attribute)) return "s²";
+  return "m";
+}
 
-  const inferno = [
-    "#000004",
-    "#1b0c41",
-    "#4a0c6b",
-    "#781c6d",
-    "#a52c60",
-    "#cf4446",
-    "#ed6925",
-    "#fb9b06",
-    "#f7d13d",
-    "#fcffa4",
-  ].reverse();
-  const distanceColorscale = chroma
-    .scale(inferno)
-    .mode("lch")
-    .domain([0, 1])
-    .classes([0, 0.1, 0.3, 1, 3, 10, 30, 30.1].map((v) => v / 30.1));
+function heatmapScale(attribute: string, range?: Range): Scale | null {
+  if (attribute.includes("RelativeDistance")) {
+    return { colors: distanceColors, labels: ["0", "≥30"], bins: distanceRanges, discrete: true };
+  }
+  if (attribute.includes("EgoSpeed")) {
+    return {
+      colors: speedColors,
+      labels: [formatValue.format(range?.[0] ?? 0), range ? formatValue.format(range[1]) : "High"],
+      discrete: true,
+      bins: range && speedColors.map((_, i) => {
+        const step = (range[1] - range[0]) / speedColors.length;
+        return `${formatValue.format(range[0] + i * step)}–${formatValue.format(range[0] + (i + 1) * step)}`;
+      }),
+    };
+  }
+
+  let colors: string[];
+  let limits = range;
+  let fallbackLabels: Scale["labels"] = ["Low", "High"];
+  if (/Ttc|Spret/.test(attribute)) {
+    colors = [...chroma.brewer.OrRd].reverse();
+    if (attribute.includes("Spret")) limits ??= [0, 5];
+  } else if (range && range[0] >= 0) {
+    colors = chroma.brewer.Purples;
+  } else if (attribute.includes("YawRate")) {
+    colors = chroma.brewer.PiYG;
+    limits ??= [-15.001 * Math.PI / 180, 15.001 * Math.PI / 180];
+  } else if (/Offset|RelativeYaw/.test(attribute)) {
+    colors = chroma.brewer.BrBG;
+    fallbackLabels = ["Negative", "0", "Positive"];
+  } else if (attribute.includes("Acceleration")) {
+    colors = chroma.brewer.RdBu;
+    if (attribute.includes("EgoAcc")) limits ??= [-5, 5];
+  } else if (range) {
+    colors = hueColors;
+  } else {
+    return null;
+  }
+
+  if (!limits) return { colors, labels: fallbackLabels };
+  const factor = /Theta|Yaw/.test(attribute) ? 180 / Math.PI : 1;
+  const low = formatValue.format(limits[0] * factor);
+  const high = formatValue.format(limits[1] * factor);
+  const symmetric = limits[0] < 0 && Math.abs(limits[0] + limits[1]) < 1e-6;
+  return { colors, labels: symmetric ? [low, "0", high] : [low, high] };
+}
+
+function ColorScale({ scale, attribute }: { scale: Scale; attribute: string }) {
+  if (attribute.includes("RelativeDistance")) {
+    return (
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}>
+        {scale.colors.map((color, i) => (
+          <Box key={color} title={`${distanceRanges[i]} m`} sx={{ minWidth: 0 }}>
+            <Box sx={{ bgcolor: color, height: 16 }} />
+            <Typography variant="caption" component="div" textAlign="center">
+              {distanceBins[i]}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+    );
+  }
 
   return (
-    <Stack
-      sx={{
-        backgroundColor: theme.palette.background.paper + "bb",
-        borderRadius: "5px",
-        borderStyle: "solid",
-        borderColor: "divider",
-        borderWidth: "1px",
-        p: 1,
-        ...sx,
-      }}
-    >
-      {bound == null
-        ? null
-        : Object.entries(scales)
-          .sort((a, b) => {
-            let aValue = 0;
-            let bValue = 0;
-            if (a[0].includes("RelativeDistance")) {
-              aValue = 2;
-            }
-            if (b[0].includes("RelativeDistance")) {
-              bValue = 2;
-            }
-            if (a[0].includes("Ttc") || a[0].includes("Spret")) {
-              aValue = 1;
-            }
-            if (b[0].includes("Ttc") || b[0].includes("Spret")) {
-              bValue = 1;
-            }
-            return aValue - bValue;
-          })
-          .map(([attribute, scale]) => {
-            if (attribute.includes("Distance")) {
-              return null;
-            }
-            return (
-              <Box component="div" key={attribute}>
-                <Typography sx={{ fontSize: 18, mt: 0.5 }}>
-                  {`${attribute.includes("RelativeDistance")
-                      ? "Relative Distance"
-                      : attribute.includes("Ttc")
-                        ? "TTC"
-                        : toTitleSpaceCase(attribute)
-                    } [${getUnit(attribute)}]`}
-                </Typography>
-                <LegendOrdinal scale={scale}>
-                  {(labels) => (
-                    <Stack direction="row">
-                      {bound[attribute].range[0] >= 0 ? (
-                        <Box component="div" sx={{ flex: 1 }} />
-                      ) : null}
-                      <Stack sx={{ flex: 1 }}>
-                        <Stack
-                          direction="row"
-                          sx={{
-                            width: "100%",
-
-                            position: "relative",
-                            "&::after": {
-                              display: attribute.includes("RelativeDistance")
-                                ? "flex"
-                                : "none",
-                              content: "'collide'",
-                              height: "100%",
-                              width: "7ch",
-                              background: "#e08214",
-                              position: "absolute",
-                              left: 0,
-                              transform: "translateX(-100%)",
-                              justifyContent: "center",
-                              alignItems: "center",
-                            },
-                          }}
-                          columnGap={"-1px"}
-                        >
-                          {labels.map((label, i) => (
-                            <Box
-                              key={`legend-quantile-${i}`}
-                              sx={{
-                                flex: 1,
-                                width: "100%",
-                                height: "20px",
-                                background: label.value,
-                              }}
-                            />
-                          ))}
-                        </Stack>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography sx={{ fontSize: 16, mr: 1 }}>
-                            {attribute.includes("Acceleration") ? "≤ " : ""}
-                            {displayValue(
-                              bound[attribute].range[0],
-                              attribute
-                            ).toFixed(2)}
-                          </Typography>
-                          <Typography sx={{ fontSize: 16, ml: 1 }}>
-                            {attribute.includes("Distance") ||
-                              attribute.includes("Acceleration") ||
-                              attribute.includes("Ttc") ||
-                              attribute.includes("Spret")
-                              ? "≥ "
-                              : ""}
-                            {attribute.includes("Ttc")
-                              ? 5
-                              : attribute.includes("Spret")
-                                ? 5
-                                : displayValue(
-                                  bound[attribute].range[1],
-                                  attribute
-                                ).toFixed(2)}
-                          </Typography>
-                        </Stack>
-                      </Stack>
-                    </Stack>
-                  )}
-                </LegendOrdinal>
-              </Box>
-            );
-          })}
-      <Stack>
-        <Typography sx={{ fontSize: 18 }}>Relative Distance [m]</Typography>
-        <Stack
-          direction="row"
-          sx={{ width: "100%", height: "40px", flexWrap: "nowrap" }}
-        >
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-            const factors = [0, 0.1, 0.3, 1, 3, 10, 30, 30.1].map(
-              (v) => v / 30.1
-            );
-            const labels = [0, 0.1, 0.3, 1, 3, 10, 30, ">30"];
-            let color = distanceColorscale(factors[i]).hex();
-            return (
-              <Box
-                component="div"
-                sx={{
-                  flex: i !== 7 ? 1 : 0,
-                  background: color,
-                  height: "20px",
-                  position: "relative",
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: 16,
-                    position: "absolute",
-                    bottom: "-23px",
-                    transform: "translateX(-50%)",
-                  }}
-                >
-                  {labels[i]}
-                </Typography>
-              </Box>
-            );
-          })}
+    <>
+      {scale.discrete ? (
+        <Stack direction="row">
+          {scale.colors.map((color, i) => (
+            <Box key={color} title={scale.bins?.[i]} sx={{ flex: 1, bgcolor: color, height: 16 }} />
+          ))}
         </Stack>
+      ) : (
+        <Box sx={{ height: 16, background: `linear-gradient(to right, ${scale.colors.join(", ")})` }} />
+      )}
+      <Stack direction="row" justifyContent="space-between">
+        {scale.labels.map((label, i) => (
+          <Typography key={i} variant="caption">{label}</Typography>
+        ))}
       </Stack>
-      <Stack sx={{ width: "100%" }} rowGap={1}>
-        <Typography sx={{ fontSize: 18 }}>Relative Theta [deg]</Typography>
-        <Stack sx={{ width: "100%" }}>
-          <img
+    </>
+  );
+}
+
+export default function HeatmapColorscales() {
+  const attributes = useAppSelector((state) => state.batch.attributes);
+  const selectedAttributes = useAppSelector((state) => state.batch.filteredAttributes);
+  const analysis = useAppSelector((state) => state.batch.trajectoryAnalysis);
+  const egos = useAppSelector((state) => state.batch.egos);
+  const axis = useAppSelector((state) => state.batch.timeOrS);
+
+  const hasRelativeAngle = attributes.some((attribute) =>
+    attribute.includes("RelativeTheta") && egos.some((ego) => {
+      const data = analysis?.[ego];
+      return data && heatmapImageUrl(data, attribute, axis);
+    }),
+  );
+  const selected = new Set(selectedAttributes);
+  const otherAttributes = attributes.filter((attribute) => !selected.has(attribute));
+  const entries = [...selectedAttributes, ...otherAttributes].flatMap((attribute) => {
+    if (attribute.includes("RelativeTheta")) return [];
+
+    const groups = new Map<string, { scale: Scale | null; egos: string[] }>();
+    for (const ego of egos) {
+      const data = analysis?.[ego];
+      if (!data || !heatmapImageUrl(data, attribute, axis)) continue;
+
+      const rawRange = data.bound?.[attribute]?.range;
+      const range = rawRange?.length === 2 && rawRange.every(Number.isFinite) ? rawRange : undefined;
+      const scale = heatmapScale(attribute, range);
+      const key = JSON.stringify(scale);
+      const group = groups.get(key);
+      if (group) group.egos.push(ego);
+      else groups.set(key, { scale, egos: [ego] });
+    }
+    return [...groups.values()].map((group) => ({
+      ...group,
+      attribute,
+      title: groups.size > 1
+        ? `${heatmapAttributeTitle(attribute)} · ${group.egos.join(", ")}`
+        : heatmapAttributeTitle(attribute),
+    }));
+  });
+
+  if (!entries.length && !hasRelativeAngle) return null;
+
+  const showing = entries.filter(({ attribute }) => selected.has(attribute));
+  const other = entries.filter(({ attribute }) => !selected.has(attribute));
+  const otherCount = new Set(other.map(({ attribute }) => attribute)).size;
+  const renderEntry = ({ attribute, title, scale }: (typeof entries)[number]) => (
+    <Box key={title} data-heatmap-legend={attribute}>
+      <Typography variant="body2">{title} [{heatmapUnit(attribute)}]</Typography>
+      {scale
+        ? <ColorScale scale={scale} attribute={attribute} />
+        : <Typography variant="caption" color="text.secondary">Color scale unavailable</Typography>}
+    </Box>
+  );
+
+  return (
+    <Stack role="group" aria-label="Heatmap colors" gap={1} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1 }}>
+      {showing.map(renderEntry)}
+      {hasRelativeAngle && (
+        <Box>
+          <Typography variant="body2">Relative Angle [°]</Typography>
+          <Box
+            component="img"
             src="/theta.png"
-            style={{
-              width: "100%",
-              height: "auto",
-              display: "block",
-              maxWidth: "200px",
-            }}
+            alt="Relative angle color wheel for all actors"
+            sx={{ display: "block", width: "100%", maxWidth: 200, height: "auto" }}
           />
-        </Stack>
+        </Box>
+      )}
+      {otherCount > 0 && (
+        <Box component="details" sx={{ borderTop: 1, borderColor: "divider", pt: 0.75 }}>
+          <Typography component="summary" variant="body2" sx={{ cursor: "pointer" }}>
+            Other heatmap attributes ({otherCount})
+          </Typography>
+          <Stack gap={1} sx={{ mt: 1 }}>
+            {other.map(renderEntry)}
+          </Stack>
+        </Box>
+      )}
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        <Box sx={{ bgcolor: "#555", width: 12, height: 12 }} />
+        <Typography variant="caption">No plotted value</Typography>
       </Stack>
     </Stack>
   );

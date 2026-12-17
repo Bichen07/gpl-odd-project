@@ -672,6 +672,10 @@ def prepare_single_trial_pack(
         context_filename = "context_medoid.md"
         context = action_log_from_description(trial_dir)
         trial_task = f"Analyze ONE representative trial from cluster [{medoid_label}]. Refer to it as [c{medoid_label}]."
+    from .analyzer_bridge import ensure_analyzer_src
+    ensure_analyzer_src()
+    from scenario_traffic import agent_control_markdown
+    context = (context or "(no description)") + "\n\n" + agent_control_markdown(trial_dir, context)
     prompt = _with_common_sense(_safe_replace(
         _load_template("single_trial_analysis_prompt.txt"), trial_task=trial_task, context_filename=context_filename,
         trial_context=context or "(no description)",

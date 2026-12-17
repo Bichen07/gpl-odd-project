@@ -200,7 +200,7 @@ GPL_REPLAYER_APPROVAL_SECRET="$(openssl rand -hex 32)" \
 bun run dev --hostname 127.0.0.1
 ```
 
-In the archived demo, select just the C0 medoid and pause in **Time** mode. In floating **Conversation**, ask `Jump to 9.70 s` with scope **Auto**, then choose **Review jump → Confirm jump**. The confirmation applies one Replayer seek and costs zero model calls. See [Phase D verification](plan1016-1020/PhaseD.md).
+In the archived demo, select just the C0 medoid and pause in **Time** mode. In floating **Conversation**, ask `Jump to 9.70 s` with scope **Auto**, then choose **Review jump → Confirm jump**. The confirmation applies one Replayer seek and costs zero model calls. See [Phase D verification](plan1016-1020/archive/Phase_A-F_History.md#phase-d).
 
 For a local evidence download, select one to eight trials and ask `Export evidence report` in **Auto**. Choose **Review evidence report → Confirm download**. At least one trial needs indexed evidence. The browser downloads Markdown, and the lab server keeps the approval audit under `results/.agent-audit/evidence-report/`.
 
@@ -242,7 +242,7 @@ On your laptop, use the same SSH tunnel and open **[http://127.0.0.1:13000](http
 3. Open **Saves → Payload saves → lab_casestudy3-3.zip**. In Clustering, choose `3_cluster_s=0.8032`, then select **Medoid → C0: Pass First Safe**.
 4. In **Replayer**, hover over the timeline dots and select **9.70 s**. The vehicle cards identify each visible medoid vehicle and show its current annotated behaviour. Click CuttingIn’s card to inspect its evidence. **Vehicle cards** toggles the overlays, and **Cluster summary** restores the original text box. Scroll over the canvas to zoom.
 
-**Payload saves** lists uploaded files separately. Open the original filename. The picker uses a matching uniqueness cache when available and retries the original if it cannot read that cache. **Manage saves** exposes cache files and delete controls. **Done** returns to the compact list. See [Phase B verification](plan1016-1020/PhaseB.md).
+**Payload saves** lists uploaded files separately. Open the original filename. The picker uses a matching uniqueness cache when available and retries the original if it cannot read that cache. **Manage saves** exposes cache files and delete controls. **Done** returns to the compact list. See [Phase B verification](plan1016-1020/archive/Phase_A-F_History.md#phase-b).
 
 ---
 
@@ -304,7 +304,7 @@ Existing Payload observations and saved clustering
   → LLM pipeline → analysis cards and Replayer
 ```
 
-Local archived trajectory CSVs can also be inputs when their trial identity and provenance are verified. See [Phase A](plan1016-1020/PhaseA.md).
+Local archived trajectory CSVs can also be inputs when their trial identity and provenance are verified. See [Phase A](plan1016-1020/archive/Phase_A-F_History.md#phase-a).
 
 Code layout:
 

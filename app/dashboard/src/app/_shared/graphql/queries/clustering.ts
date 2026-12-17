@@ -156,6 +156,7 @@ export type TrajectoryAnalysisResponse = {
   heatmapFileinfo: Document;
   trajectoriesFileinfo: Document;
   fullHeatmaps: Document[];
+  bound?: Record<string, { range: [number, number] }>;
   // trajectories: { [trailId: string]: { [attribute: string]: number }[] };
   // rawTrajectories: {
   //   [trailId: string]: TrajectoryResponseData;

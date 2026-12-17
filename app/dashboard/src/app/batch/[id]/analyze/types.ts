@@ -76,7 +76,13 @@ export type Config = {
   splitAnalysis?: SplitAnalysis | null;
 };
 
-export type EgoEvent = { t: number | null; text: string };
+export type EgoEvent = {
+  t: number | null;
+  text: string;
+  actor?: string | null;
+  related?: string[];
+  notes?: { agent: string; note: string }[];
+};
 
 export type BoundaryPair = {
   cluster_a: number; trial_a: string; collided_a: boolean;

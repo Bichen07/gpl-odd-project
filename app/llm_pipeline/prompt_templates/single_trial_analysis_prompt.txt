@@ -1,190 +1,102 @@
 <Your Task>
 {trial_task}
-Inputs: trial context timeline (`processed/{context_filename}`) and **single-panel** BEV
-frames (Ego-centered, half-extent = Ego–named vehicle distance + 2 m, fixed initial-yaw
-up; titles include burst timing e.g. `0p5s_before_APPROACH_Oncoming` — see
-common_sense BEV guide).
-Fill **agent_interactions** from the glossary gate: one row per agent Ego
-responded to, named vehicle first, each row only `agent` + `resolution`.
-Then walk Ego vs **each** agent that appears with metrics: why it slowed,
-sped up, braked, yielded, or turned. Ignore junction enter/exit filler.
-Use 6–15 distinct timeline timestamps. When verified replay evidence is supplied,
-end at the exact verified contact time or last replay sample if contact is unverified.
-Assign striking and struck vehicles when the glossary Impact rule is settled.
-Leave both null when the headings differ widely, the gap is opening, or the vehicle behind is nearly stopped.
-Keep footprint clearance and center gap separate. Ground behavior in observable actions.
-Do not infer driver intent, a safe-gap violation, or a liability percentage.
+Review the trial context (`processed/{context_filename}`) and the single-panel,
+Ego-centered BEV frames. Identify the few moments that change the encounter.
+Use the same clock as the context and the Replayer.
 
-If context shows a collision outcome, describe the collision in the LAST
-`decision_timeline` entry and in `collision_detail` (impact type, who struck
-whom, which sides touched, speeds), judged with the glossary Impact rule.
-`outcome` and `bearing_sector` are filled by the pipeline.
+Keep an event when the evidence shows one of these:
+- Braking, yielding, stopping, or accelerating that materially changes the
+  approach, pass, or available gap.
+- A turn, lane change, or merge that brings paths into conflict or clears it.
+- A meaningful change in which vehicle is directly involved.
+- A critical near miss, contact, or final outcome.
+
+Skip routine speed changes, ongoing actions with no new consequence, ordinary
+junction travel, and stationary or distant vehicles that are only background.
+Usually 4–10 events are enough. Use one final event when nothing else matters.
+Merge related changes at the same timestamp.
+
+Fill `agent_interactions` using the glossary gate. Put the named vehicle first.
+Include additional agents only when Ego responded to them. Each row contains
+only `agent` and `resolution`. Use exact names from the context and treat
+Opposite and Oncoming as one vehicle when the context identifies them as aliases.
+
+Do not write `description`, `actor`, or `related_agents`.
+Ego is the vehicle this moment explains.
+
+Each agent line under Agent control has one status. Use that status for every
+agent, including agents this prompt has never named. Do not infer a different
+status from the motion.
+
+- `closed_loop`: the agent has its own driving controller. The note is one
+  sentence, at most 25 words: the maneuver, then "because", then the observed
+  relation. The form is "The car is moving into the left lane because the
+  school bus in front of it is stopping." The relation says who is ahead,
+  behind, alongside, or beside, and whether the gap is closing or opening.
+  This is the only status that may state a motive.
+- `storyboard`: a scenario action starts the maneuver. The note says the
+  scenario starts that maneuver when the recorded start condition is met, and
+  it quotes that condition from the context. It does not give the agent a
+  motive. The condition may be a clock, a position, a gap, a headway, or a
+  relative speed. Name whichever one the context recorded.
+- `stationary`: do not write a note. The agent may be named inside another
+  agent's sentence when it is part of that cause.
+- `unknown`: describe the observed motion only. Do not state a motive and do
+  not invent a trigger.
+
+For each event, write `agent_notes`. Ego's note is required, using Ego's
+status. Write a note for another vehicle only when its own motion is part of
+that cause, and do not copy Ego's sentence. A verb alone, such as "Begins
+decelerating", is not a note. Do not infer a driver intention beyond the
+status rule, a safe-gap violation, or a liability share. Do not write
+"because it is safe" or "in order to pass". Use at most one measured number,
+and only when the context measures it at this timestamp. Do not add a
+background vehicle's distance. Do not copy a measurement from another
+timestamp. At contact, Ego's note still exists and names the contact.
+Put exact contact evidence in `collision_detail`. Keep center gap and footprint
+clearance distinct. Use only evidence available by each event. Do not infer
+driver intent, a safe-gap violation, or a liability share.
 </Your Task>
 
-<Collision anatomy (required when outcome: collision)>
-Read the collision / near-miss lines in the trial context and the final BEV frames.
-Use the full, precise metric descriptions written in context, including the named vehicle's
-azimuth relative to Ego heading, both vehicle speeds, center-to-center distance,
-and its closing/opening rate.
-Decide `impact_type`, `striking_vehicle`, and `struck_vehicle` with the glossary
-Impact rule. The context has speeds, not the other vehicle's heading. On the
-collision image, compare the two heading arrows. Nearly the same direction with
-the gap closing is a rear-end even when the boxes meet at a corner. Nearly the
-same direction with the gap opening, or with the vehicle behind nearly stopped,
-is a corner contact. Then write one narrative sentence that agrees with that type.
-If context lacks geometry for a collision, write null for the vehicles and say
-so in `open_questions`.
+<Collision anatomy>
+When replay contact is verified, end at that precise sample. Otherwise end at the
+last replay sample. If the outcome is collision, include contact in the final
+event and fill collision_detail. Follow the glossary Impact rule and compare
+both heading arrows. Classify a near-parallel closing rear contact as rear-end.
+Use corner contact when the gap is opening or the vehicle behind is nearly
+stopped and the geometry supports corner contact. If roles are uncertain, set
+both vehicles to null and record the uncertainty. Describe which surfaces met
+and the two speeds only when supported. The pipeline attaches outcome and bearing.
 </Collision anatomy>
 
-<Mandatory Workflow & Chain Of Thought>
-Keep CoT terse — telegraphic bullets, no restating the inputs. The YAML fence MUST
-be reached; never end without it.
-
-Step 0 — Notable features (EXTRACT, do not invent). List 6-12 one-line bullets
-taken from trial context / BEV with their times. Read the header **Agents:**
-list. Include: brake or decelerate onsets, speed rise/drop, named-vehicle
-geometry, same-lane TURN_*, named vehicle LANE_CHANGE_* that Ego reacts to,
-outcome stamp, post-peak accelerate or turn, **and** any secondary-agent
-metrics on those stamps (Parking distance/clearance/speed). Tag each
-`pre-peak` / `post-peak` vs peak conflict time in context, or `setup` when
-the named vehicle is still d ≳ 100 m (setup features stay out of the why).
-
-Then walk the trial chronologically. **Before any why**, state pass/yield
-**vs the named vehicle** (common_sense gate; closed 3-set only). Use the
-agent name from the context prose (`Oncoming`, `CuttingIn`, `Parking`).
-A filename token such as `Opposite` is the same vehicle as `Oncoming`;
-write one row for that vehicle, not two. For each
-salient stamp that becomes a `decision_timeline` entry, one CoT bullet:
-1. Action — lexicon verb + intensity + quoted speed / Δheading.
-   Do not invent a maneuver name.
-2. Situation — quote the relevant agent(s) from **this stamp's** context clause;
-   confirm on BEV (secondary may be off-crop).
-3. Why — **one short clause** toward the agent this action is for
-   (e.g. "CuttingIn already beside Ego, brake starts only now").
-   Evidence only at t ≤ this stamp (glossary). Resume with nobody ahead → omit the why.
-   A second decelerate after the named vehicle is behind, with another agent
-   ahead, is that ahead agent's row (glossary arc window). Do not leave it in
-   `open_questions`.
-
-If outcome is collision: the LAST CoT bullet states impact geometry from
-context/BEV and feeds the final timeline entry + `collision_detail.narrative`.
-</Mandatory Workflow & Chain Of Thought>
-
-<Lexicon>
-Longitudinal verbs (always pair with intensity + a quoted speed):
-- slow down / speed up / hard brake / maintain speed
-- intensity: lightly | moderately | severely
-  (|Δv|≲2 / 2–5 / ≳5 m/s, or EMERGENCY_BRAKE ⇒ severely)
-
-Lateral / heading (only when context or BEV shows it):
-- turn left/right (same lane) — quote Δheading and lateral_speed
-- named vehicle lane-change left/right — name the vehicle and direction; this is
-  named-vehicle motion, not an Ego action unless Ego reacts to it
-
-Situation clause (REQUIRED on every non-trivial entry — quote from {context_filename}):
-- named vehicle name + the context phrase, e.g. "CuttingIn ahead of Ego
-  (center-to-center distance=11.7 m)"
-- when the stamp gives them, or at COLLISION: also quote the named vehicle speed and gap
-  closing/opening rate so "who is catching up" is explicit
-- optional TTC when the stamp provides it
-- Also quote any secondary-agent metrics on the same line (e.g. `Parking
-  (secondary, stationary): …` — distance, clearance, speed). Those are facts.
-  A secondary agent can be off the BEV crop and still be in the text. If the
-  named vehicle is already behind and BEV or the secondary clause shows an
-  agent ahead, the conclude for that decelerate/slowdown is toward the ahead
-  agent. Do not treat any context flag as a pre-assigned cause.
-
-Conclude clause (end of every Ego-action description; omit on
-named-vehicle-only / outcome-only stamps):
-- **One short why** toward a named agent, in plain English.
-  GOOD: "⇒ CuttingIn already on the left; Ego only brakes now."
-- If several agents are in play, name **which** agent this action is for.
-- Resume-driving after clear with nobody ahead ⇒ omit the why clause.
-- If the why is uncertain, say so in `open_questions`.
-
-Collision phrasing (LAST entry only when outcome: collision):
-  When the heading arrows are nearly parallel and the gap is closing, use
-  "<named vehicle> rear-ends Ego" | "Ego rear-ends <named vehicle>".
-  When one front meets a side, use
-  "<striking vehicle> side-swipes <struck vehicle>'s <left/right>".
-  For corner contact, use "<other vehicle>'s <rear|front|side> meets Ego's <front|rear>-<left|right>",
-  with Ego's corner taken from the position line. Quote both speeds.
-
-ONE timeline only — each entry is the action, then one why clause:
-  Action: [lexicon verb + intensity] [quoted speed/Δheading] [quoted situation]
-  Why: [one why clause toward one agent]
-  Target ≤30 words. Dense — not a paragraph, not a slogan.
-  BAD (too thin):  "Ego begins moderately speeding up."
-  BAD (unfocused): junction / road-ID travelogue.
-  GOOD: "Ego ends accelerating at 6.78 m/s; CuttingIn ahead of Ego, 11.7 m,
-         gap closing 2.93 m/s."
-No road IDs; no junction enter/exit filler.
-</Lexicon>
-
 <Output>
-After CoT, ONE YAML fence with **interpretation fields only**.
-The why is the description's last clause and `motive_summary`.
-(Pipeline attaches `trial_id`, `outcome`, `conflict_metrics`, and
-`collision_detail.bearing_sector`.)
-
-Author **only** `agent_interactions` (see common_sense: resolution =
-go-through vs give-way). Named-vehicle row first, then extra agents Ego
-responded to. Never omit the list. Each row is `agent` + `resolution` only.
+Return ONE YAML fence with **interpretation fields only**.
 Author only the keys in the fence below.
 
 ```yaml
 agent_interactions:
-  - agent: "<named vehicle, e.g. CuttingIn>"
+  - agent: "<vehicle name>"
     resolution: "pass_first" | "yield" | "unresolved"
-  # more rows only for agents Ego actually responded to (e.g. Parking)
 decision_timeline:
-  - timestamp: <float>        # same clock as {context_filename} / Replayer
-    description: "<verb + quoted numbers + situation. One why clause.>"
-  # 6-15 entries spanning approach → conflict → outcome.
-  # LAST entry = final outcome. If collision, LAST uses collision phrasing.
-collision_detail:            # omit entirely (or null) when outcome != collision
+  - timestamp: <float>
+    agent_notes:
+      - agent: "Ego"
+        note: "<maneuver because observed relation, or the sentence the status allows>"
+      - agent: "<other vehicle>"
+        note: "<that vehicle's sentence under its status, only when its motion is part of the cause>"
+collision_detail:            # omit or null when outcome != collision
   impact_type: "rear-end" | "side-swipe" | "corner contact" | "head-on" | "unclear"
-  striking_vehicle: "<Ego or the named vehicle, or null>"
-  struck_vehicle: "<Ego or the named vehicle, or null>"
-  narrative: "<1 sentence: who hit whom, which corners or sides touched, at what speeds>"
-motive_summary: |
-  See <Motive summary guide> below. Follow the structure and density of the EXAMPLE.
-open_questions:
-  # Only real uncertainties (e.g. BEV vs context). Else [].
-  - "<question>"
+  striking_vehicle: "<vehicle name or null>"
+  struck_vehicle: "<vehicle name or null>"
+  narrative: "<one sentence of contact evidence>"
+motive_summary: "<one short sentence about the encounter, if supported>"
+open_questions: []           # add only uncertainties that affect interpretation
 ```
+
+Every event includes Ego's note. Use an empty string
+for motive_summary when the evidence supports no additional interpretation.
 </Output>
 
-<Motive summary guide>
-Write why Ego behaves this way across the trial. It is not a recap of
-`decision_timeline`.
-
-Write **2–4 short sentences** in one paragraph. Hard cap ~80 words.
-Use the agent names from this trial. A second agent gets a sentence only when Ego responded to it.
-
-Each sentence answers why, with at most **one** quoted anchor (time or distance or
-speed) — not a WHEN/WHAT/SITUATION/LINK template.
-
-Rules:
-- Plain English. A cluster name such as `Late Yield` is written later by
-  cluster_summary, not here.
-- State pass vs yield vs the **named vehicle** once, in words (“Ego goes first”
-  / “Ego gives way”).
-- Do not re-walk every stamp. The timeline already lists the actions.
-- Do not invent actions absent from context/BEV.
-- Collision / near-miss: one sentence with the peak numbers that matter
-  (who, side, min distance or speeds) — not a second timeline.
-
-BAD (too long, stamp recap):
-  Ego initially holds speed, then at 8.1 s the gap is 20 m, then at 9.4 s it
-  brakes, then at 10.8 s the gap is 5 m, then at 12 s it accelerates again …
-
-GOOD:
-  Ego goes first: it brakes only when the named vehicle is already beside it
-  (~5 m) — late, but it still misses (min boundary 1.4 m) and passes.
-</Motive summary guide>
-
-<!-- Filled by the pipeline from processed/{context_filename} (INPUT — not part of YAML output) -->
 <Trial context>
 {trial_context}
 </Trial context>

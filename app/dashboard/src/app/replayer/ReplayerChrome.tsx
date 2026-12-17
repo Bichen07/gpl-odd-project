@@ -8,6 +8,7 @@ export type ReplayTimelineMarker = {
   background: string;
   shape: string;
   trials: string[];
+  detail?: string;
   timestampSide?: "above" | "below";
   labelRow?: number;
   nudgeY?: number;
@@ -20,12 +21,14 @@ export function ReplayerFrameBorder({ color }: { color: string }) {
   }} />;
 }
 
-export function ReplayerTimeline({ value, end, step, onSeek, markers = [],
+export function ReplayerTimeline({ value, end, step, onSeek, onMarkerSeek, selectedMarkerKey, markers = [],
   ariaLabel = "Replay time", width = "100%" }: {
   value: number;
   end: number;
   step: number;
   onSeek: (value: number) => void;
+  onMarkerSeek?: (marker: ReplayTimelineMarker) => void;
+  selectedMarkerKey?: string;
   markers?: ReplayTimelineMarker[];
   ariaLabel?: string;
   width?: string;
@@ -43,16 +46,20 @@ export function ReplayerTimeline({ value, end, step, onSeek, markers = [],
       onChange={(_, next) => { if (typeof next === "number") onSeek(next); }} />
     {end > 0 && markers.length > 0 && (
       <Box sx={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2 }}>
-        {markers.map(({ key, t, background, shape, trials, nudgeY = 0 }) => (
+        {markers.map(({ key, t, background, shape, trials, detail, nudgeY = 0 }) => (
           <Tooltip key={key} placement="top" describeChild title={
             <Stack>
               <span>{t.toFixed(2)} s</span>
               {trials.map((trial) => <span key={trial}>{trial}</span>)}
+              {detail ? <span>{detail}</span> : null}
             </Stack>
           }>
             <Box component="button" type="button"
               aria-label={`Jump to ${t.toFixed(2)} seconds${trials.length ? `: ${trials.join(" / ")}` : ""}`}
-              onClick={() => onSeek(Math.min(t, end))}
+              aria-pressed={onMarkerSeek ? key === selectedMarkerKey : undefined}
+              onClick={() => onMarkerSeek
+                ? onMarkerSeek({ key, t, background, shape, trials, nudgeY })
+                : onSeek(Math.min(t, end))}
               sx={{
                 position: "absolute",
                 left: `${Math.min(100, t / end * 100)}%`,
@@ -60,7 +67,7 @@ export function ReplayerTimeline({ value, end, step, onSeek, markers = [],
                 width: 12, height: 12, p: 0,
                 borderRadius: shape === "circle" ? "50%" : "2px",
                 border: "2px solid white", background,
-                boxShadow: "0 0 0 1px rgba(0,0,0,0.45)",
+                boxShadow: key === selectedMarkerKey ? "0 0 0 2px #193653" : "0 0 0 1px rgba(0,0,0,0.45)",
                 cursor: "pointer", pointerEvents: "auto",
                 transform: `translate(-50%, calc(-50% + ${nudgeY}px)) ${shape === "diamond" ? "rotate(45deg)" : ""}`,
                 "&:hover, &:focus-visible": { scale: "1.35", zIndex: 1 },

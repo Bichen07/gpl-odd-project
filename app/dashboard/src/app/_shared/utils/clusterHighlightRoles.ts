@@ -42,6 +42,14 @@ export const COLLISION_ASSESSED_STYLE = {
   title: "Outline trials whose Liability attribution report is saved for this batch. A collision flag alone is not included. The list stays the same for every clustering result.",
 } as const;
 
+/** Circle outline for trials with a saved single-trial analysis in the selected clustering. */
+export const SINGLE_TRIAL_ANALYSIS_STYLE = {
+  label: "Single-trial analysis",
+  color: "#E65100",
+  radius: 14,
+  title: "Outline trials in this clustering that already have a single-trial analysis, including analyzed medoids.",
+} as const;
+
 /** Trial ids from the batch collision store. Clustering membership is not included. */
 export function collisionAssessedTrialIdSet(ids: readonly string[]): Set<string> {
   const assessed = new Set<string>();

@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import { Close, ExpandMore, HelpOutline } from "@mui/icons-material";
 import type { ResultEntry } from "../types";
+import type { EgoEvent } from "../types";
 import { agentInteractionRows, normalizeEgoSummary } from "../utils";
 import { displayAgentName } from "@/app/api/_lib/agentNames";
 
@@ -48,7 +49,7 @@ export default function ResultCard({
     [parsed.decision_timeline, meta.ego_perspective_summary],
   );
   const timed = useMemo(
-    () => events.filter((e) => e.t != null) as { t: number; text: string }[],
+    () => events.filter((e): e is EgoEvent & { t: number } => e.t != null),
     [events],
   );
   const tMin = timed.length ? Math.min(...timed.map((e) => e.t)) : 0;
@@ -58,7 +59,7 @@ export default function ResultCard({
   useEffect(() => setScrub(tMin), [tMin]);
 
   const activeEvent = useMemo(() => {
-    let cur: { t: number; text: string } | null = null;
+    let cur: (EgoEvent & { t: number }) | null = null;
     for (const e of timed) {
       if (e.t <= scrub + 1e-6) cur = e;
       else break;
@@ -98,6 +99,17 @@ export default function ResultCard({
     collisionDetail && typeof collisionDetail.narrative === "string"
       ? collisionDetail.narrative.trim()
       : "";
+  const liability = parsed.liability_analysis != null && typeof parsed.liability_analysis === "object"
+    ? parsed.liability_analysis as Record<string, unknown>
+    : null;
+  const liabilityShares = Array.isArray(liability?.shares)
+    ? liability.shares.flatMap((share) => {
+        if (!share || typeof share !== "object") return [];
+        const row = share as { actor?: unknown; percentage?: unknown };
+        return typeof row.actor === "string" && Number.isFinite(Number(row.percentage))
+          ? [{ actor: row.actor, percentage: Number(row.percentage) }] : [];
+      })
+    : [];
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -169,9 +181,9 @@ export default function ResultCard({
                 this row.
               </Typography>
               <Typography variant="caption" component="div" sx={{ mt: 0.5 }}>
-                The why is <code>motive_summary</code>: 2–4 sentences in one
-                paragraph. Each timeline <code>description</code> ends with
-                one why clause.
+                <code>motive_summary</code> is one short sentence about the
+                encounter. Each timeline row is one moment and the note on each
+                vehicle that has something to show.
               </Typography>
             </Alert>
           </Collapse>
@@ -262,8 +274,20 @@ export default function ResultCard({
           >
             <Typography variant="caption" sx={{ opacity: 0.85 }}>
               t = {activeEvent ? activeEvent.t.toFixed(2) : scrub.toFixed(2)} s
+              {activeEvent?.actor ? ` · ${activeEvent.actor}` : ""}
             </Typography>
-            <Typography variant="body2">{activeEvent?.text ?? "—"}</Typography>
+            {activeEvent?.text ? <Typography variant="body2">{activeEvent.text}</Typography> : !activeEvent?.notes?.length && (
+              <Typography variant="body2">—</Typography>
+            )}
+            {!!activeEvent?.notes?.length && (
+              <Stack spacing={0.25} sx={{ mt: 0.75 }}>
+                {activeEvent.notes.map((note) => (
+                  <Typography key={note.agent} variant="caption">
+                    {note.agent}: {note.note}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
           </Box>
           <Slider
             size="small"
@@ -293,11 +317,34 @@ export default function ResultCard({
                     fontWeight: isActive ? 700 : 400,
                   }}
                 >
-                  <strong>t={e.t.toFixed(2)}s</strong> — {e.text}
+                  <strong>t={e.t.toFixed(2)}s</strong>
+                  {e.actor ? ` · ${e.actor}` : ""}
+                  {e.related?.length ? ` with ${e.related.join(", ")}` : ""}
+                  {e.text ? ` — ${e.text}` : ""}
+                  {!!e.notes?.length && (
+                    <Box component="span" sx={{ display: "block", pl: 1.5, fontWeight: 400 }}>
+                      {e.notes.map((note) => `${note.agent}: ${note.note}`).join(" · ")}
+                    </Box>
+                  )}
                 </Typography>
               );
             })}
           </Stack>
+        </Box>
+      )}
+
+      {liability && (
+        <Box sx={{ mb: 1.5 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            liability_analysis
+          </Typography>
+          <Typography variant="body2" sx={{ mb: 0.75 }}>
+            {String(liability.status ?? "unavailable")}
+            {liabilityShares.length > 0 && ` · ${liabilityShares.map((share) => `${share.actor} ${share.percentage}%`).join(" / ")}`}
+          </Typography>
+          {typeof liability.reason === "string" && liability.reason.trim() && (
+            <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{liability.reason}</Typography>
+          )}
         </Box>
       )}
 

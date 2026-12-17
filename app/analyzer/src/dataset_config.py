@@ -1,4 +1,4 @@
-"""Per-dataset map, batch, and Payload trial ID conventions (see readMD/DATA_INVENTORY_AND_ANALYSIS.md)."""
+"""Per-dataset map, batch, and Payload trial ID conventions."""
 from __future__ import annotations
 
 from pathlib import Path

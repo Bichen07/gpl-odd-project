@@ -238,6 +238,10 @@ export interface BatchState {
   showCollisionAssessed: boolean;
   /** Trial ids with a saved Liability attribution report for the selected clustering run. */
   collisionAssessedTrialIds: string[];
+  /** When true, both plots outline trials with a saved single-trial analysis. */
+  showSingleTrialAnalysis: boolean;
+  /** Trial ids by ego for the selected clustering run. */
+  singleTrialAnalysisByEgo: Record<string, string[]>;
   hoveredTrialId: string | null;
   freeformTrialIds: string[];
   metrics: { [kpiName: string]: CriticalityMetric } | null;
@@ -319,6 +323,8 @@ const initialState: BatchState = {
   replayerTraceTrialId: null,
   showCollisionAssessed: false,
   collisionAssessedTrialIds: [],
+  showSingleTrialAnalysis: false,
+  singleTrialAnalysisByEgo: {},
   freeformTrialIds: [],
   hoveredTrialId: null,
   metrics: null,
@@ -391,6 +397,8 @@ export const batchSlice = createSlice({
       if (state.batch?.id !== action.payload?.id) {
         state.showCollisionAssessed = false;
         state.collisionAssessedTrialIds = [];
+        state.showSingleTrialAnalysis = false;
+        state.singleTrialAnalysisByEgo = {};
       }
       state.batch = action.payload;
       state.egos = state.batch?.egos?.map((e) => e.name) ?? [];
@@ -980,6 +988,28 @@ export const batchSlice = createSlice({
       if (String(state.batch?.id) !== batchId) return;
       const validIds = trialIds.filter((id) => /^\d{1,15}$/.test(id));
       state.collisionAssessedTrialIds = [...new Set([...state.collisionAssessedTrialIds, ...validIds])];
+    },
+    setShowSingleTrialAnalysis: (
+      state: BatchState,
+      action: PayloadAction<boolean>,
+    ) => {
+      state.showSingleTrialAnalysis = action.payload;
+    },
+    setSingleTrialAnalysisByEgo: (
+      state: BatchState,
+      action: PayloadAction<Record<string, string[]>>,
+    ) => {
+      state.singleTrialAnalysisByEgo = action.payload;
+    },
+    mergeSingleTrialAnalysisTrialId: (
+      state: BatchState,
+      action: PayloadAction<{ ego: string; trialId: string }>,
+    ) => {
+      const { ego, trialId } = action.payload;
+      if (!/^\d{1,15}$/.test(trialId)) return;
+      const current = state.singleTrialAnalysisByEgo[ego] ?? [];
+      if (current.includes(trialId)) return;
+      state.singleTrialAnalysisByEgo[ego] = [...current, trialId];
     },
     setSelectedClusteringResult: (
       state: BatchState,

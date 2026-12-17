@@ -52,7 +52,6 @@ import { ZipReader, BlobWriter, BlobReader } from "@zip.js/zip.js";
 import Input from "@/app/_shared/utils/Input";
 import MetricSelection from "../../components/MetricSelection";
 import {
-  toTitleSpaceCase,
   loadImageAsync,
   getBase64Image,
   getTextFromTxtFile,
@@ -72,6 +71,7 @@ import { Trial } from "@/app/_shared/graphql/queries/trials";
 import { api, getDocs } from "@/app/_shared/api";
 import { Document } from "@/app/_shared/graphql/__generated__/graphql";
 import { heatmapOrdering } from "@/app/_shared/api/heatmapOrdering";
+import { heatmapAttributeTitle, heatmapImageUrl } from "./attributes";
 
 const DEG2RAD = 3.14159265 / 180;
 // Case-study fullheatmaps are height = trialOrder.length * 3 (e.g. 3000→9000).
@@ -932,14 +932,7 @@ export default function TrajectoryHeatmap() {
           if (cancelled) return;
           newHeatmapImages[egoName][attribute] = [];
 
-          const rawUrl =
-            trajectoryAnalysis[egoName].fullHeatmaps.find(
-              (i) =>
-                (i.filename?.includes(attribute) ||
-                  i.url?.includes(attribute)) &&
-                (i.filename?.includes("_" + timeOrS + "_") ||
-                  i.url?.includes("_" + timeOrS + "_")),
-            )?.url;
+          const rawUrl = heatmapImageUrl(trajectoryAnalysis[egoName], attribute, timeOrS);
 
           if (!rawUrl) continue;
           const imageUrl = toLoadableUrl(rawUrl);
@@ -1278,39 +1271,28 @@ export default function TrajectoryHeatmap() {
             overflowX: "hidden",
           }}
         >
-          <Stack sx={{ width: "100%" }} direction="row">
+          <Stack sx={{ width: "100%", minWidth: 0, minHeight: 0 }} direction="row">
             {filteredAttributes.map((attribute, attributeIndex) => {
               let counter =
                 viewerMode === "pass/fail" ? passFailCounter : clusterCounter;
               return (
                 <Stack
                   key={`heatmap-${attribute}`}
-                  // size={Math.floor((1 / filteredAttributes.length) * 12)}
                   sx={{
-                    // height: `calc(98% / ${
-                    //   Object.keys(viewerTrialIds ?? {}).length ?? 1
-                    // })`,
-                    height: "100%",
                     flex: 1,
-                    width: `calc(100% / ${filteredAttributes.length})`,
+                    minWidth: 0,
+                    minHeight: 0,
                   }}
                 >
                   <Typography
                     fontSize={"20px"}
                     textOverflow="ellipsis"
-                    sx={{ textWrap: "nowrap", overflow: "hidden" }}
+                    sx={{ flexShrink: 0, textWrap: "nowrap", overflow: "hidden" }}
                   >
-                    {toTitleSpaceCase(
-                      attribute.includes("EgoOffset")
-                        ? "EgoLaneOffset"
-                        : attribute.includes("Theta")
-                          ? attribute.replace("Theta", "Angle")
-                          : attribute
-                    )}
+                    {heatmapAttributeTitle(attribute)}
                   </Typography>
 
-                  {/* {Object.keys(trajectoryAnalysis ?? {}).map( */}
-                  {egos.map((egoName, egoNameIndex) => {
+                  {egos.map((egoName) => {
                     let modes = isBaseline
                       ? ["baseline"]
                       : viewerMode === "pass/fail"
@@ -1323,7 +1305,7 @@ export default function TrajectoryHeatmap() {
                               ? {}
                               : clusterInfo[egoName]
                           );
-                    return modes.map((label, labelIndex) => {
+                    return modes.map((label) => {
                       let color =
                         label === "pass"
                           ? theme.palette.success.light
@@ -1351,12 +1333,9 @@ export default function TrajectoryHeatmap() {
                       ).findIndex((k) => k === key);
                       const totalScaleY =
                         userScaleY * (heatmapLocalScaleY[egoName + label] ?? 1);
-                      if (viewerIndex === -1) {
-                        return null;
-                      }
                       return (
                         <Stack
-                          key={label}
+                          key={egoLabel}
                           id={`heatmap-${egoName}-${viewerMode}-${label}-${attribute}-canvas-container`}
                           sx={{
                             display:
@@ -1366,12 +1345,21 @@ export default function TrajectoryHeatmap() {
                                   counter[egoName] != null &&
                                   label in (counter[egoName] ?? {}) &&
                                   isClusterVisible(egoName, label))
-                                ? "inherit"
+                                ? "flex"
                                 : "none",
                             flex: 1,
+                            minWidth: 0,
+                            minHeight: 0,
                             position: "relative",
                             overflow: "hidden",
                             background: backgroundColor,
+                            boxSizing: "border-box",
+                            border: `${windowBorder}px solid ${color}`,
+                            // The next cell's left border closes this edge.
+                            borderRightWidth:
+                              attributeIndex === filteredAttributes.length - 1
+                                ? windowBorder
+                                : 0,
                           }}
                           onDoubleClick={() => {
                             setSelected({});
@@ -1429,20 +1417,7 @@ export default function TrajectoryHeatmap() {
                             );
                           }}
                         >
-                          <Typography
-                            sx={{
-                              position: "absolute",
-                              fontWeight: 500,
-                              top: 0,
-                              left: "5px",
-                              color: "black",
-                              zIndex: 100,
-                            }}
-                          >
-                            {labelIndex === 0 && attributeIndex === 0}
-                            {/* {attributeIndex === 0 ? egoName : ""} */}
-                          </Typography>
-                          {heatmapImages != null && key in heatmapImages ? (
+                          {viewerIndex !== -1 ? (
                             <TransformWrapper
                               minScale={1}
                               maxScale={1}
@@ -1780,6 +1755,7 @@ export default function TrajectoryHeatmap() {
                                       ctx.drawImage(src, 0, 0);
                                     }}
                                     style={{
+                                      display: "block",
                                       imageRendering: "crisp-edges",
                                     }}
                                   />
@@ -1787,27 +1763,6 @@ export default function TrajectoryHeatmap() {
                               </TransformComponent>
                             </TransformWrapper>
                           ) : null}
-                          <Stack
-                            sx={{
-                              border: `solid ${windowBorder}px ${color}`,
-                              width: `calc(100% - ${attributeIndex === filteredAttributes.length - 1
-                                  ? 2 * windowBorder
-                                  : windowBorder
-                                }px + 1px)`,
-                              height: `calc(100% - ${2 * windowBorder
-                                }px + 1px)`,
-                              borderRightStyle:
-                                attributeIndex === filteredAttributes.length - 1
-                                  ? "solid"
-                                  : "none",
-                              // boxShadow: `inset 0px 0px 0px 10px ${color}`,
-                              zIndex: 10,
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              pointerEvents: "none",
-                            }}
-                          ></Stack>
                         </Stack>
                       );
                     });

@@ -529,5 +529,5 @@ export async function GET(req: NextRequest) {
       icPairs,
       quality: readJsonSafe(runArtifactPath(runDir, "quality")),
     },
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }

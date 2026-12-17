@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from scenario_traffic import FrozenTrafficRefused, filled_scenario, inspect_scenario
+from scenario_traffic import FrozenTrafficRefused, agent_control_markdown, control_records, filled_scenario, inspect_scenario
 
 
 RECORDS = Path(__file__).resolve().parents[4] / "simulation/ros/.cache/scenario_search/records"
@@ -86,6 +86,58 @@ def test_follow_route_without_test_mode_refuses(tmp_path):
     path = write_scenario(tmp_path, '<ObjectController><CatalogReference catalogName="ControllerCatalog" entryName="followRoute"/></ObjectController>')
     with pytest.raises(FrozenTrafficRefused, match="test mode"):
         inspect_scenario(path, ego_at_trigger(4.0))
+
+
+def test_control_record_marks_a_gap_triggered_lane_change_as_storyboard(tmp_path):
+    path = tmp_path / "scenario_7.xosc"
+    path.write_text("""<?xml version="1.0"?>
+<OpenSCENARIO>
+ <Entities>
+  <ScenarioObject name="Ego">
+   <ObjectController><CatalogReference catalogName="ControllerCatalog" entryName="externalController"/></ObjectController>
+  </ScenarioObject>
+  <ScenarioObject name="CutInVehicle"/>
+  <ScenarioObject name="Parking"/>
+ </Entities>
+ <Storyboard><Story name="Main">
+  <Act name="Cut">
+   <ManeuverGroup name="CutIn">
+    <Actors><EntityRef entityRef="CutInVehicle"/></Actors>
+    <Maneuver name="Move"><Event name="CutInEvent">
+     <Action name="CutInAction"><PrivateAction><LateralAction><LaneChangeAction>
+      <LaneChangeTarget><RelativeTargetLane entityRef="Ego" value="0"/></LaneChangeTarget>
+     </LaneChangeAction></LateralAction></PrivateAction></Action>
+     <StartTrigger><ConditionGroup><Condition>
+      <ByEntityCondition><EntityCondition>
+       <RelativeDistanceCondition entityRef="Ego" value="$dx0" rule="lessThan" relativeDistanceType="longitudinal"/>
+      </EntityCondition></ByEntityCondition>
+     </Condition></ConditionGroup></StartTrigger>
+    </Event></Maneuver>
+   </ManeuverGroup>
+  </Act>
+ </Story></Storyboard>
+</OpenSCENARIO>
+""")
+    rows = {name: (status, detail) for name, status, detail in control_records(path)}
+    assert rows["Ego"][0] == "closed_loop"
+    assert rows["CutInVehicle"][0] == "storyboard"
+    assert "gap to another vehicle" in rows["CutInVehicle"][1]
+    assert "$dx0" in rows["CutInVehicle"][1]
+    assert rows["Parking"][0] == "stationary"
+
+
+def test_missing_scenario_keeps_ego_closed_loop_and_marks_other_agents_unknown(tmp_path):
+    trial = tmp_path / "trial"
+    (trial / "raw").mkdir(parents=True)
+    (trial / "raw" / "cluster.json").write_text(
+        '{"recording": {"trial_index": 1328}, "scene": {"agents": ['
+        '{"name": "Ego"}, {"name": "CuttingIn"}, {"name": "Parking"}]}}',
+        encoding="utf-8",
+    )
+    text = agent_control_markdown(trial, records_dir=tmp_path)
+    assert "Ego: `closed_loop`" in text
+    assert "CuttingIn: `unknown`" in text
+    assert "Parking: `unknown`" in text
 
 
 def test_missing_filled_scenario_refuses():

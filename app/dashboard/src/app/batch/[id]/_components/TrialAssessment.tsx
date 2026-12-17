@@ -213,6 +213,10 @@ export default function TrialAssessment({ batch, trial, ego, run, trajectory, se
         if (ego === "ITRI" && report.report_status === "saved") {
           dispatch(batchSlice.actions.mergeCollisionAssessedTrialIds({ batchId: batch, trialIds: [trial] }));
         }
+        if (ego && report.report_status === "saved") {
+          dispatch(batchSlice.actions.mergeSingleTrialAnalysisTrialId({ ego, trialId: trial }));
+          window.dispatchEvent(new CustomEvent("gpl-odd-trial-analysis-saved", { detail: { trial, ego } }));
+        }
       }
     } catch (issue) {
       if (!controller.signal.aborted) setError(issue instanceof Error ? issue.message : "Assessment failed.");

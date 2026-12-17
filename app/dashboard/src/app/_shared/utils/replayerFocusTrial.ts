@@ -8,10 +8,10 @@ import { CAPTION_ROLE_PRIORITY } from "@/app/_shared/utils/replayerCaption";
  * Pick which ego the Replayer camera should follow.
  *
  * Priority:
- *   1. Explicit right-click trace for this cluster pane (or last global)
- *   2. Cluster medoid (split / cluster window)
- *   3. Highlight role ladder (medoid > emb boundary > IC boundary > outlier)
- *   4. First selected trial in this viewer
+ *   1. The sole selected trial in this pane
+ *   2. Explicit right-click trace for this cluster pane (or last global)
+ *   3. Cluster medoid (split / cluster window)
+ *   4. Selected trial by highlight priority or selection order
  *   5. First available trial
  */
 export function resolveReplayerFocusTrial(args: {
@@ -29,6 +29,11 @@ export function resolveReplayerFocusTrial(args: {
     [...args.availableTrialIds].map(String).filter((id) => id !== ""),
   );
   if (available.size === 0) return null;
+
+  const selected = args.selectedTrialIds.value
+    .map(String)
+    .filter((id) => available.has(id));
+  if (selected.length === 1) return selected[0];
 
   const label =
     args.viewerClusterLabel != null &&
@@ -62,10 +67,6 @@ export function resolveReplayerFocusTrial(args: {
       return String(medoid);
     }
   }
-
-  const selected = args.selectedTrialIds.value
-    .map(String)
-    .filter((id) => available.has(id));
 
   if (selected.length > 0) {
     if (args.selectedTrialIds.by === "highlight") {

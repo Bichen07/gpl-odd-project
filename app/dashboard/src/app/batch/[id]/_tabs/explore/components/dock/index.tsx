@@ -185,5 +185,34 @@ function DataLoader({
       .catch(() => {});
     return () => request.abort();
   }, [batchId, dispatch]);
+
+  const analysisRunKey = useAppSelector((state) => {
+    const runs = state.batch.clusterAnalysisByEgo;
+    if (!runs) return "";
+    return Object.entries(runs).map(([egoName, ctx]) => `${egoName}:${ctx?.folder ?? ""}`).sort().join("|");
+  });
+  useEffect(() => {
+    if (!batchId) return;
+    const runs = store.getState().batch.clusterAnalysisByEgo;
+    const entries = Object.entries(runs ?? {}).flatMap(([egoName, ctx]) =>
+      ctx?.folder ? [[egoName, ctx] as const] : []);
+    if (!entries.length) {
+      dispatch(batchSlice.actions.setSingleTrialAnalysisByEgo({}));
+      return;
+    }
+    const request = new AbortController();
+    void Promise.all(entries.map(async ([egoName, ctx]) => {
+      const query = new URLSearchParams({ batchId, egoName, run: ctx.folder });
+      const response = await fetch(`/api/single-trial-analyses?${query}`, { signal: request.signal });
+      const data = response.ok ? await response.json() : null;
+      const ids = Array.isArray(data?.trial_ids) ? data.trial_ids.map(String).filter((id: string) => /^\d{1,15}$/.test(id)) : [];
+      return [egoName, ids] as const;
+    })).then((rows) => {
+      if (!request.signal.aborted) {
+        dispatch(batchSlice.actions.setSingleTrialAnalysisByEgo(Object.fromEntries(rows)));
+      }
+    }).catch(() => {});
+    return () => request.abort();
+  }, [analysisRunKey, batchId, dispatch]);
   return null;
 }

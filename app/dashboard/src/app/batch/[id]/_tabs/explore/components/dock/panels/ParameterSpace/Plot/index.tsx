@@ -27,7 +27,7 @@ import {
 } from "@mui/material";
 import { Group } from "@visx/group";
 import { useParentSize } from "@visx/responsive";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAppDispatch, useAppSelector } from "../../../../../redux/hooks";
 import { AxisLeft, AxisBottom } from "@visx/axis";
 import { scaleLinear } from "@visx/scale";
@@ -48,6 +48,7 @@ import { noiseColor } from "@/app/_shared/utils";
 import {
   CLUSTER_HIGHLIGHT_STYLE,
   COLLISION_ASSESSED_STYLE,
+  SINGLE_TRIAL_ANALYSIS_STYLE,
   OTHER_CLUSTER_OPACITY,
   OTHER_CLUSTER_OPACITY_INDEX,
   REPLAYER_TRACE_STYLE,
@@ -118,6 +119,45 @@ const globalStorage: {
 };
 let lastDistance = 1;
 let lastTarget = [0, 0];
+
+function DisplayChoices({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      sx={{ position: "relative", display: "inline-flex", alignSelf: "center" }}
+    >
+      <ToggleButton value="display" size="small" selected={open} aria-expanded={open} aria-haspopup="true">
+        Display
+      </ToggleButton>
+      {open && (
+        <Stack
+          role="group"
+          aria-label="Display options"
+          onMouseDown={(event) => event.stopPropagation()}
+          sx={{
+            position: "absolute",
+            top: "100%",
+            left: 0,
+            zIndex: 6,
+            minWidth: 250,
+            p: 0.5,
+            gap: 0.5,
+            bgcolor: "background.paper",
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+            boxShadow: 3,
+            "& .MuiToggleButton-root": { width: "100%", textTransform: "none" },
+          }}
+        >
+          {children}
+        </Stack>
+      )}
+    </Box>
+  );
+}
 
 export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const panelName = "parameter_space";
@@ -237,6 +277,16 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
   const assessedTrialIds = useMemo(
     () => collisionAssessedTrialIdSet(collisionAssessedTrialIds),
     [collisionAssessedTrialIds],
+  );
+  const showSingleTrialAnalysis = useAppSelector(
+    (state) => state.batch.showSingleTrialAnalysis,
+  );
+  const singleTrialAnalysisIds = useAppSelector(
+    (state) => state.batch.singleTrialAnalysisByEgo[egoName] ?? [],
+  );
+  const singleTrialIds = useMemo(
+    () => collisionAssessedTrialIdSet(singleTrialAnalysisIds),
+    [singleTrialAnalysisIds],
   );
   const gridMode = useAppSelector((state) => state.batch.gridMode);
 
@@ -372,6 +422,15 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     }
     return indices;
   }, [points, egoName, showCollisionAssessed, assessedTrialIds, pointsDrawn]);
+  const singleTrialMarkerIndices = useMemo(() => {
+    if (!showSingleTrialAnalysis || singleTrialIds.size === 0) return [] as number[];
+    const order = globalStorage.trialOrder[egoName] ?? [];
+    const indices: number[] = [];
+    for (let i = 0; i < order.length; i++) {
+      if (singleTrialIds.has(String(order[i]))) indices.push(i);
+    }
+    return indices;
+  }, [points, egoName, showSingleTrialAnalysis, singleTrialIds, pointsDrawn]);
   const traceMarkerIndices = useMemo(() => {
     const ids = new Set(
       Object.values(replayerTraceByCluster ?? {}).map(String),
@@ -1791,6 +1850,29 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
                     return null;
                   }
                 })}
+              {pointsDrawn &&
+                singleTrialMarkerIndices.map((markerIndex) => {
+                  try {
+                    const point = scatterplot?.getScreenPosition(markerIndex);
+                    if (!point) return null;
+                    const [cx, cy] = point;
+                    const radius = SINGLE_TRIAL_ANALYSIS_STYLE.radius;
+                    return (
+                      <circle
+                        key={`single-trial-${markerIndex}`}
+                        cx={cx}
+                        cy={cy}
+                        r={radius}
+                        fill="none"
+                        stroke={SINGLE_TRIAL_ANALYSIS_STYLE.color}
+                        strokeWidth={2.5}
+                        style={{ pointerEvents: "none" }}
+                      />
+                    );
+                  } catch {
+                    return null;
+                  }
+                })}
               {pointsDrawn && showPoints && (
                 <AvoidabilityMarkers egoName={egoName} order={globalStorage.trialOrder[egoName] ?? []}
                   filteredTrialIds={filteredTrialIds} scatterplot={scatterplot} />
@@ -1937,84 +2019,89 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
             {"Point Color"}
             <ArrowDropDownIcon />
           </ToggleButton>
-          <ToggleButton
-            value="showing-gradient"
-            size="small"
-            selected={showGradient}
-            onChange={(event) => {
-              dispatch(
-                interactionSlice.actions.record(
-                  panelName +
-                  (showGradient
-                    ? ".toggleMetricBg"
-                    : ".toggleMetricChangeBg"),
-                ),
-              );
-              setShowGradient((prev) => !prev);
-            }}
-            sx={{
-              textWrap: "nowrap",
-            }}
-          >
-            {`${!showGradient ? "BG: Risk Change" : "BG: Risk Value"}`}
-            {/* <WhatshotIcon /> */}
-          </ToggleButton>
-          <ToggleButton
-            value="showing-bg"
-            size="small"
-            selected={showBg}
-            onChange={(event) => {
-              dispatch(
-                interactionSlice.actions.record(
-                  panelName + (showBg ? ".hideBg" : "showBg"),
-                ),
-              );
-              setShowBg((prev) => !prev);
-            }}
-            sx={{
-              textWrap: "nowrap",
-            }}
-          >
-            {`${!showBg ? "Show" : "Hide"} BG`}
-          </ToggleButton>
-          <ToggleButton
-            value="showing-points"
-            size="small"
-            selected={showPoints}
-            onChange={(event) => {
-              dispatch(
-                interactionSlice.actions.record(
-                  panelName + (showPoints ? ".hidePoints" : ".showPoints"),
-                ),
-              );
-              setShowPoints((prev) => !prev);
-            }}
-            sx={{
-              textWrap: "nowrap",
-            }}
-          >
-            {/* <ScatterPlotIcon /> */}
-            {`${!showPoints ? "Show" : "Hide"} FG`}
-          </ToggleButton>
-          <Tooltip describeChild
-            title={COLLISION_ASSESSED_STYLE.title}
-          >
+        </StyledToggleButtonGroup>
+          <DisplayChoices>
             <ToggleButton
-              value="collision-assessed"
+              value="showing-gradient"
               size="small"
-              selected={showCollisionAssessed}
-              aria-pressed={showCollisionAssessed}
+              selected={showGradient}
               onChange={() => {
                 dispatch(
-                  batchSlice.actions.setShowCollisionAssessed(!showCollisionAssessed),
+                  interactionSlice.actions.record(
+                    panelName +
+                    (showGradient
+                      ? ".toggleMetricBg"
+                      : ".toggleMetricChangeBg"),
+                  ),
                 );
+                setShowGradient((prev) => !prev);
               }}
-              sx={{ textWrap: "nowrap" }}
+              sx={{ textWrap: "nowrap", justifyContent: "flex-start" }}
             >
-              {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
+              {`${!showGradient ? "BG: Risk Change" : "BG: Risk Value"}`}
             </ToggleButton>
-          </Tooltip>
-          <AvoidabilityToggle egoName={egoName} />
+            <ToggleButton
+              value="showing-bg"
+              size="small"
+              selected={showBg}
+              onChange={() => {
+                dispatch(
+                  interactionSlice.actions.record(
+                    panelName + (showBg ? ".hideBg" : "showBg"),
+                  ),
+                );
+                setShowBg((prev) => !prev);
+              }}
+              sx={{ textWrap: "nowrap", justifyContent: "flex-start" }}
+            >
+              {`${!showBg ? "Show" : "Hide"} BG`}
+            </ToggleButton>
+            <ToggleButton
+              value="showing-points"
+              size="small"
+              selected={showPoints}
+              onChange={() => {
+                dispatch(
+                  interactionSlice.actions.record(
+                    panelName + (showPoints ? ".hidePoints" : ".showPoints"),
+                  ),
+                );
+                setShowPoints((prev) => !prev);
+              }}
+              sx={{ textWrap: "nowrap", justifyContent: "flex-start" }}
+            >
+              {`${!showPoints ? "Show" : "Hide"} FG`}
+            </ToggleButton>
+            <Tooltip describeChild placement="right" disableInteractive title={COLLISION_ASSESSED_STYLE.title}>
+              <ToggleButton
+                value="collision-assessed"
+                size="small"
+                selected={showCollisionAssessed}
+                aria-pressed={showCollisionAssessed}
+                onChange={() => {
+                  dispatch(batchSlice.actions.setShowCollisionAssessed(!showCollisionAssessed));
+                }}
+                sx={{ textWrap: "nowrap", justifyContent: "flex-start" }}
+              >
+                {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
+              </ToggleButton>
+            </Tooltip>
+            <Tooltip describeChild placement="right" disableInteractive title={SINGLE_TRIAL_ANALYSIS_STYLE.title}>
+              <ToggleButton
+                value="single-trial-analysis"
+                size="small"
+                selected={showSingleTrialAnalysis}
+                aria-pressed={showSingleTrialAnalysis}
+                onChange={() => {
+                  dispatch(batchSlice.actions.setShowSingleTrialAnalysis(!showSingleTrialAnalysis));
+                }}
+                sx={{ textWrap: "nowrap", justifyContent: "flex-start" }}
+              >
+                {`Single-trial analysis${singleTrialIds.size ? ` (${singleTrialIds.size})` : ""}`}
+              </ToggleButton>
+            </Tooltip>
+            <AvoidabilityToggle egoName={egoName} />
+          </DisplayChoices>
           {/* <ToggleButton */}
           {/*   value="showing-polygons" */}
           {/*   size="small" */}
@@ -2056,7 +2143,6 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
           {/* > */}
           {/*   <ClearIcon /> */}
           {/* </ToggleButton> */}
-        </StyledToggleButtonGroup>
       </Stack>
     </Box>
   );

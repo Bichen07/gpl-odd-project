@@ -9,7 +9,14 @@ import { readClusteringSnapshot, snapshotTrialLabels } from "../_lib/clusteringS
 import { readResultRunDirectory } from "../_lib/resultsBatchDir";
 import { readEvidenceFile } from "../_lib/trialEvidenceFiles";
 import { allocationIndex } from "./allocationIndex";
+import { fillEventFromNotes } from "../../replayer/actorHighlights";
 export type SelectedAnalysisIdentity = { batch: string; ego: string; run: string; trial: string; archive: string; clustering: string };
+
+type EventPresentation = {
+  actor?: string | null;
+  related_agents?: string[];
+  agent_notes?: { agent: string; note: string }[];
+};
 
 type LegacyAnalysis = {
   path: string; sha256: string; run: string; clock_mapping: "matching_zero_offset";
@@ -23,7 +30,7 @@ export type SelectedAnalysis = {
   actor_coverage: Record<string, { start_s: number; end_s: number; sample_count: number }>;
   contact_status: "verified" | "unavailable";
   verified_contacts: { fact_id: string; sampled_time_s: number }[];
-  markers: { id: string; fact_id: string; time_s: number; label: string }[];
+  markers: ({ id: string; fact_id: string; time_s: number; label: string } & EventPresentation)[];
   facts: { id: string; kind: string; label: string; actors: string[]; status: string; time_s?: number | null }[];
   legacy?: LegacyAnalysis | null;
   trial_timeline?: { model?: string; events: SelectedAnalysis["markers"] };
@@ -31,7 +38,7 @@ export type SelectedAnalysis = {
   liability_analysis?: unknown;
   conflict_metrics?: Record<string, unknown>;
   outcome?: "collision" | "safe" | "unknown";
-  decision_timeline?: { timestamp: number; description: string }[];
+  decision_timeline?: ({ timestamp: number; description: string } & EventPresentation)[];
   motive_summary?: string;
   agent_interactions?: { agent: string; resolution: string }[];
   collision_detail?: Record<string, unknown>;
@@ -40,21 +47,46 @@ export type SelectedAnalysis = {
 
 export function validateMedoidTimeline(output: unknown, start: number, end: number, contact?: number) {
   const data = output as Partial<SelectedAnalysis> | null;
-  const entries = data?.decision_timeline;
-  if (!Array.isArray(entries) || entries.length < 6 || entries.length > 15) return null;
+  const source = data?.decision_timeline;
+  if (!Array.isArray(source) || source.length < 1 || source.length > 15) return null;
+  const entries = source.map((row) => fillEventFromNotes(row));
   const outcome = contact ?? end;
+  const contactWord = /collid|collision|contact|impact|side[- ]?swip|rear[- ]?end|strikes?|hits?|\bmeets\b/i;
+  const egoSentence = (row: { description?: string; agent_notes?: { agent?: string; note?: string }[] }) => {
+    const note = row.agent_notes?.find((entry) => entry?.agent === "Ego" && entry.note?.trim())?.note?.trim() ?? "";
+    const saved = typeof row.description === "string" ? row.description.trim() : "";
+    return [note, saved].filter(Boolean).join(" ");
+  };
   if (entries.some((row, i) => !row || !Number.isFinite(row.timestamp) ||
       row.timestamp < start - .001 || (i < entries.length - 1 && row.timestamp >= outcome - .01) ||
       (i > 0 && row.timestamp - entries[i - 1].timestamp < .01) ||
-      typeof row.description !== "string" || !row.description.trim() || row.description.length > 500)) return null;
+      !egoSentence(row))) return null;
   const last = entries.at(-1)!;
   // Medoid prose may round its outcome stamp to tenths. Keep the replay clock authoritative.
   if (Math.abs(last.timestamp - outcome) > .050001 ||
-      (contact !== undefined && !/collid|collision|contact|impact|side[- ]?swip|rear[- ]?end|strikes?|hits?|\bmeets\b/i.test(last.description))) return null;
-  return entries.map(({ timestamp, description }, i) => ({
-    id: `interpretation-${i}`, fact_id: "", time_s: i === entries.length - 1 ? outcome : Math.max(start, timestamp),
-    label: description.trim(),
-  }));
+      (contact !== undefined && !contactWord.test(egoSentence(last)))) return null;
+  return entries.map(({ timestamp, actor, related_agents, agent_notes }, i) => {
+    const related = Array.isArray(related_agents)
+      ? related_agents.filter((name) => typeof name === "string" && name.trim()) : undefined;
+    const listed = [actor, ...(related ?? [])].filter((name): name is string => typeof name === "string" && !!name.trim());
+    const names = listed.length ? new Set(listed) : null;
+    const notes = new Map<string, string>();
+    if (Array.isArray(agent_notes)) {
+      for (const entry of agent_notes) {
+        if (!entry || typeof entry.agent !== "string" || (names && !names.has(entry.agent)) || notes.has(entry.agent) ||
+            typeof entry.note !== "string" || !entry.note.trim() || entry.note.trim().length > 180 ||
+            /[\r\n]/.test(entry.note)) continue;
+        notes.set(entry.agent, entry.note.trim());
+      }
+    }
+    return {
+      id: `interpretation-${i}`, fact_id: "", time_s: i === entries.length - 1 ? outcome : Math.max(start, timestamp),
+      label: "",
+      ...(actor === null || typeof actor === "string" && actor.trim() ? { actor } : {}),
+      ...(related ? { related_agents: related } : {}),
+      ...(Array.isArray(agent_notes) ? { agent_notes: Array.from(notes, ([agent, note]) => ({ agent, note })) } : {}),
+    };
+  });
 }
 
 export function liabilityTrialContext(analysis: SelectedAnalysis) {
@@ -290,36 +322,6 @@ function tokenUsageBlock(tokens: Record<string, number>) {
 
 const yamlOptions = { indentSeq: false, aliasDuplicateObjects: false };
 
-function replaceMapValue(yaml: string, key: string, block: string) {
-  const doc = parseDocument(yaml);
-  if (!isMap(doc.contents)) return yaml;
-  const item = doc.contents.items.find((entry) => isScalar(entry.key) && entry.key.value === key);
-  if (item?.key.range && item.value && "range" in item.value && item.value.range) {
-    const tail = yaml.slice(item.value.range[1]).replace(/^\n/, "");
-    return yaml.slice(0, item.key.range[0]) + block + tail;
-  }
-  const liability = doc.contents.items.find((entry) => isScalar(entry.key) && entry.key.value === "liability_analysis");
-  if (liability?.key.range) return yaml.slice(0, liability.key.range[0]) + block + yaml.slice(liability.key.range[0]);
-  return (yaml.endsWith("\n") ? yaml : `${yaml}\n`) + block;
-}
-
-function replaceMeasuredClock(yaml: string, trialYaml?: string) {
-  if (!trialYaml) return yaml;
-  const fresh = parse(trialYaml) as { conflict_metrics?: unknown; clip_start_esmini_s?: unknown; time_origin?: unknown } | null;
-  if (!fresh || typeof fresh !== "object") return yaml;
-  let out = yaml;
-  if ("conflict_metrics" in fresh) {
-    out = replaceMapValue(out, "conflict_metrics", stringify({ conflict_metrics: fresh.conflict_metrics }, yamlOptions).trimEnd() + "\n");
-  }
-  if ("clip_start_esmini_s" in fresh) {
-    out = replaceMapValue(out, "clip_start_esmini_s", stringify({ clip_start_esmini_s: fresh.clip_start_esmini_s }, yamlOptions).trimEnd() + "\n");
-  }
-  if ("time_origin" in fresh) {
-    out = replaceMapValue(out, "time_origin", stringify({ time_origin: fresh.time_origin }, yamlOptions).trimEnd() + "\n");
-  }
-  return out;
-}
-
 function replaceTokenUsage(yaml: string, tokens?: Record<string, number>) {
   if (!tokens) return yaml;
   const doc = parseDocument(yaml);
@@ -367,8 +369,8 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
   } : { status: "invalid_response" };
   const options = yamlOptions;
   const appendix = stringify({ liability_analysis: section }, options);
-  if (sameTrial && !prior.schema_version && isMap(previous?.contents)) {
-    const source = replaceMeasuredClock(replaceTokenUsage(previousYaml!, tokens), trialYaml);
+  if (!trialYaml && sameTrial && !prior.schema_version && isMap(previous?.contents)) {
+    const source = replaceTokenUsage(previousYaml!, tokens);
     const sourceDoc = parseDocument(source);
     const last = isMap(sourceDoc.contents) ? sourceDoc.contents.items.at(-1) : undefined;
     if (!prior.liability_analysis) return annotateTrialYaml(source.endsWith("\n") ? source + appendix : source + "\n" + appendix);
@@ -385,9 +387,7 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
     return annotateTrialYaml(replaceTokenUsage(trialYaml, tokens) + appendix);
   }
   const interpretation = analysis.single_trial_interpretation ?? analysis;
-  const fresh = trialYaml ? parse(trialYaml) as { conflict_metrics?: unknown; clip_start_esmini_s?: unknown; time_origin?: unknown } | null : null;
-  const metrics = (fresh && typeof fresh === "object" && "conflict_metrics" in fresh ? fresh.conflict_metrics : undefined)
-    ?? analysis.conflict_metrics ?? (sameTrial ? prior.conflict_metrics : undefined) ?? null;
+  const metrics = analysis.conflict_metrics ?? (sameTrial ? prior.conflict_metrics : undefined) ?? null;
   const measured = metrics && typeof metrics === "object" ? metrics as { impact?: { bearing_sector?: unknown }; clip_start_esmini_s?: unknown; time_origin?: unknown } : null;
   const bearing = measured?.impact?.bearing_sector;
   const core = {
@@ -402,10 +402,8 @@ export function renderTrialYaml(previousYaml: string | null, analysis: SelectedA
     outcome: (sameTrial ? prior.outcome : undefined) ?? analysis.outcome ?? (
       analysis.contact_status === "verified" ? "collision" : "unknown"
     ),
-    clip_start_esmini_s: (fresh && typeof fresh === "object" && "clip_start_esmini_s" in fresh ? fresh.clip_start_esmini_s : undefined)
-      ?? (sameTrial ? prior.clip_start_esmini_s : undefined) ?? measured?.clip_start_esmini_s ?? null,
-    time_origin: (fresh && typeof fresh === "object" && fresh.time_origin ? fresh.time_origin : undefined)
-      ?? (sameTrial ? prior.time_origin : undefined) ?? measured?.time_origin ?? "selected_replay",
+    clip_start_esmini_s: (sameTrial ? prior.clip_start_esmini_s : undefined) ?? measured?.clip_start_esmini_s ?? null,
+    time_origin: (sameTrial ? prior.time_origin : undefined) ?? measured?.time_origin ?? "selected_replay",
     llm_meta: tokens ? { token_usage: {
       Prompt: Number(tokens.Prompt) || 0,
       Completion: Number(tokens.Completion) || 0,

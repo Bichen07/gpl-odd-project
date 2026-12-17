@@ -110,8 +110,11 @@ async function assessTrial(request: NextRequest, progress: (stage: AssessmentSta
   }
   const trialSpecific = data.workflow === "selected_trial";
   const model = data.model as keyof typeof COLLISION_EXPLANATION_RATES;
-  if (trialSpecific && (data.archivedMotion !== true || typeof data.apiKey !== "string" ||
-      !data.apiKey.trim() || data.apiKey.length > 1024 || !Object.hasOwn(COLLISION_EXPLANATION_RATES, model))) {
+  const suppliedKey = typeof data.apiKey === "string" ? data.apiKey.trim() : "";
+  const storedKey = process.env.OPENAI_API_KEY?.trim() ?? "";
+  const apiKey = suppliedKey || storedKey;
+  if (trialSpecific && (data.archivedMotion !== true || !apiKey || apiKey.length > 1024 ||
+      !Object.hasOwn(COLLISION_EXPLANATION_RATES, model))) {
     return fail("Open a verified archived trial and configure a supported model in Model setup.", 400);
   }
   let actors = parseActors(data.actors);
@@ -236,7 +239,7 @@ async function assessTrial(request: NextRequest, progress: (stage: AssessmentSta
     try {
       const reply = await assessmentWorker("conda", ["run", "--no-capture-output", "-n", "analyzer", "python",
         "-m", "llm_pipeline.selected_medoid_analysis"], repository, {
-        model, api_key: data.apiKey.trim(), trial, recording, contact, cluster_label: clusterLabel, run: scope.run, contact_actors: contactActors,
+        model, api_key: apiKey, trial, recording, contact, cluster_label: clusterLabel, run: scope.run, contact_actors: contactActors,
         contact_description: contactDescription, start_s: start, end_s: horizon, context, liability_evidence: liabilityEvidence,
         pack_directory: stage, reuse_directory: reuseDirectory, trial_directory: path.relative(repository, pack),
       }, 390000, { ...process.env, PYTHONPATH: [path.join(repository, "app/llm_pipeline/python"),
@@ -269,7 +272,12 @@ async function assessTrial(request: NextRequest, progress: (stage: AssessmentSta
           single_trial_interpretation: reply.interpretation,
           conflict_metrics: reply.conflict_metrics,
           outcome: recorded_collision === undefined ? undefined : recorded_collision ? "collision" : "safe",
-          decision_timeline: timeline.map(({ time_s, label }) => ({ timestamp: time_s, description: label })),
+          decision_timeline: timeline.map(({ time_s, actor, related_agents, agent_notes }) => ({
+            timestamp: time_s,
+            ...(typeof actor === "string" && actor.trim() ? { actor } : {}),
+            ...(Array.isArray(related_agents) && related_agents.length ? { related_agents } : {}),
+            ...(agent_notes ? { agent_notes } : {}),
+          })),
           agent_interactions,
           motive_summary: typeof motive_summary === "string" && !/rear[- ]?end|side[- ]?swip|strik|at fault|right.of.way|fail.{0,18}yield/i.test(motive_summary)
             ? motive_summary : undefined,

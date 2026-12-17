@@ -1,6 +1,7 @@
 "use client";
 
 import TrialReplay from "@/app/replayer/TrialReplay";
+import { actorHighlights, cardNote, replayCardText } from "@/app/replayer/actorHighlights";
 import { ReplayerFrameBorder, ReplayerTimeline } from "@/app/replayer/ReplayerChrome";
 import type { AvoidabilityScope } from "@/app/replayer/avoidabilityScope";
 import TrialAssessment from "@/app/batch/[id]/_components/TrialAssessment";
@@ -24,6 +25,7 @@ import {
   Box,
   Button,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -34,9 +36,8 @@ import {
   TextField,
   useTheme,
   ToggleButton,
-  ToggleButtonGroup,
 } from "@mui/material";
-import { PlayArrow, Pause, ArrowDropDown } from "@mui/icons-material";
+import { PlayArrow, Pause } from "@mui/icons-material";
 import {
   useEffect,
   useMemo,
@@ -83,14 +84,9 @@ function payloadFileUrl(url: string): string {
 }
 import { interactionSlice } from "../../../../redux/slices/interaction";
 import { ClusteringResult } from "@/app/_shared/graphql/queries/clustering";
-import EgoTimelineBox from "@/app/_shared/components/EgoTimelineBox";
-import {
-  getTimedEvents,
-  sampleEgoKinematicsAtTime,
-} from "@/app/_shared/utils/egoTimeline";
+import { getTimedEvents } from "@/app/_shared/utils/egoTimeline";
 import {
   contrastTimelineToSummary,
-  listReplayerClusterCaptions,
   resolveReplayerClusterCaption,
 } from "@/app/_shared/utils/replayerCaption";
 import { resolveReplayerFocusTrial } from "@/app/_shared/utils/replayerFocusTrial";
@@ -116,23 +112,23 @@ type AnnotationDocument = {
 };
 
 const EVENT_CONTEXT_SECONDS = 1.8;
+const AGENT_NOTE_SECONDS = 2.5;
+const notableActions = new Set(["DECELERATE", "BRAKE", "EMERGENCY_BRAKE", "NEAR_MISS"]);
+const VELOCITY_PIXELS_PER_MPS = 8;
+const VELOCITY_COLOR = "#00766e";
 const ACTION_TRANSITION_SECONDS = 0.65;
 
-function compactMetrics(annotation: ReplayerAnnotation): string {
-  const read = (key: string) => annotation.measurements.find((item) => item.key === key);
-  const start = read("start_speed"), end = read("target_speed"), acceleration = read("acceleration");
-  if (start && end) {
-    return `${start.value.toFixed(1)} → ${end.value.toFixed(1)} ${end.unit}` +
-      (acceleration ? ` · ${acceleration.value.toFixed(2)} ${acceleration.unit}` : "");
-  }
-  return [
-    ["min_clearance_m", "Clearance"], ["min_distance_m", "Min. distance"],
-    ["min_ttc_s", "TTC"], ["heading_change_deg", "Heading change"],
-  ].flatMap(([key, label]) => {
-    const metric = read(key);
-    return metric ? [`${label} ${metric.value} ${metric.unit}`] : [];
-  }).slice(0, 2).join(" · ");
-}
+const measurementLabels: Record<string, string> = {
+  start_speed: "Start speed",
+  target_speed: "End speed",
+  acceleration: "Acceleration",
+  heading_change_deg: "Heading change",
+  min_clearance_m: "Minimum clearance",
+  min_distance_m: "Minimum distance",
+  min_ttc_s: "Minimum TTC",
+  ego_speed_mps: "Ego speed",
+  vehicle_speed_mps: "Other vehicle speed",
+};
 
 const clusteringDuration = 5;
 const afterClusteringDuration = 3;
@@ -156,6 +152,40 @@ const globalStorage = {
 };
 
 const panelName = "replayer";
+
+const CARD_SIDE_LABEL = { auto: "Auto", left: "Left", right: "Right" } as const;
+
+function CardSideButton({ side, onChange }: {
+  side: "auto" | "left" | "right";
+  onChange: (side: "auto" | "left" | "right") => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      sx={{ position: "relative", display: "inline-flex" }}
+    >
+      <ToggleButton value="card-side" size="small" selected={open} aria-expanded={open} aria-haspopup="true"
+        aria-label="Vehicle card placement">
+        {`Cards: ${CARD_SIDE_LABEL[side]}`}
+      </ToggleButton>
+      {open && (
+        <Stack role="group" aria-label="Vehicle card placement" sx={{
+          position: "absolute", top: "100%", left: 0, zIndex: 6, minWidth: 96, p: 0.5, gap: 0.5,
+          bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: 1, boxShadow: 3,
+        }}>
+          {(["auto", "left", "right"] as const).map((choice) => (
+            <ToggleButton key={choice} value={choice} size="small" selected={side === choice}
+              onChange={() => onChange(choice)} sx={{ textTransform: "none" }}>
+              {CARD_SIDE_LABEL[choice]}
+            </ToggleButton>
+          ))}
+        </Stack>
+      )}
+    </Box>
+  );
+}
 
 const Replayer = () => {
   const theme = useTheme();
@@ -343,6 +373,34 @@ const Replayer = () => {
     return playback.current.revision === batch.clipSeekRevision
       ? playback.current.seconds : batch.clipTimeManualOverride ?? 0;
   }, []);
+  const followPaneCamera = useCallback((
+    egoName: string,
+    viewerName: string,
+    agentsData: NonNullable<typeof viewerData>[string][string]["agentsData"],
+    { sceneNode, viewport }: { sceneNode: Container; viewport: Viewport },
+    frame: { time: number } | { sRatio: number },
+    setInitialOrientation = false,
+  ) => {
+    if (sceneNode.destroyed || viewport.destroyed) return;
+    const focus = cameraFocusRef.current;
+    const trialId = resolveReplayerFocusTrial({
+      availableTrialIds: Object.keys(agentsData).filter((id) => agentsData[id].Ego),
+      replayerTraceByCluster: focus.replayerTraceByCluster,
+      replayerTraceTrialId: focus.replayerTraceTrialId,
+      viewerClusterLabel: viewerName,
+      clusterAnalysis: focus.clusterAnalysisByEgo?.[egoName] ?? null,
+      selectedTrialIds: focus.selectedTrialIds,
+      highlightRolesByTrialId: focus.highlightRolesByTrialId,
+    });
+    if (trialId == null) return;
+    const ego = agentsData[trialId].Ego;
+    const pose = "time" in frame ? ego.getPositionAtTime(frame.time) : ego.getPositionAtS(frame.sRatio);
+    if (pose == null) return;
+    sceneNode.pivot.set(pose.x, pose.y);
+    sceneNode.position.set(0, 0);
+    if (setInitialOrientation) sceneNode.rotation = (pose.yaw ?? 0) - 3.14 / 2;
+    viewport.moveCenter(0, 0);
+  }, []);
   const captureReplayPrompt = (egoName?: string): ReplayerPrompt | null => batchId ? {
     batchId,
     egoName,
@@ -355,38 +413,33 @@ const Replayer = () => {
     if (batchId) recordReplayerTime(batchId, seconds);
     setDisplayTimeSec(seconds);
   };
-  const [motiveOpen, setMotiveOpen] = useState<{
-    key: string;
-    title: string;
-    text: string;
-  } | null>(null);
-  /** Per cluster-frame LLM caption choice (`ego:label` → optionId). Independent across frames. */
-  const [captionChoiceByPanel, setCaptionChoiceByPanel] = useState<
-    Record<string, string>
-  >({});
-  const [captionMenu, setCaptionMenu] = useState<{
-    panelKey: string;
-    egoName: string;
-    clusterLabel: string;
-    anchor: HTMLElement;
-  } | null>(null);
   const [annotationsByPanel, setAnnotationsByPanel] = useState<
     Record<string, AnnotationDocument>
   >({});
   const [annotationsByTrial, setAnnotationsByTrial] = useState<Record<string, AnnotationDocument>>({});
   const [trialTimelines, setTrialTimelines] = useState<Record<string, SelectedAnalysis["markers"]>>({});
   const [timelineTrialByPanel, setTimelineTrialByPanel] = useState<Record<string, string>>({});
-  const [selectedAnnotation, setSelectedAnnotation] = useState<
-    (ReplayerAnnotation & Pick<AnnotationDocument, "evidenceUrl" | "capability" | "visibility">) | null
-  >(null);
-  const [showActorCards, setShowActorCards] = useState(true);
+  const [selectedEvent, setSelectedEvent] = useState<{ key: string; t: number } | null>(null);
+  const [selectedAnnotation, setSelectedAnnotation] = useState<{
+    actor: string;
+    time: number;
+    speed?: number;
+    estimatedSpeed?: boolean;
+    annotation?: ReplayerAnnotation;
+    evidenceUrl?: string;
+    capability?: AnnotationDocument["capability"];
+    visibility?: string;
+    gaps: { actor: string; metres: number }[];
+  } | null>(null);
+  const [showVelocity, setShowVelocity] = useState(true);
   useEffect(() => () => { if (batchId) clearReplayerTime(batchId); }, [batchId]);
   useEffect(() => {
     if (batchId) clearReplayerTime(batchId);
     setAskMenu(null);
     setSelectedAnnotation(null);
+    setSelectedEvent(null);
   }, [batchId, trajectoryAnalysis]);
-  const [showTrialAnalysis, setShowTrialAnalysis] = useState(false);
+  const [showTrialAnalysis, setShowTrialAnalysis] = useState(true);
   const [actorCardSide, setActorCardSide] = useState<"auto" | "left" | "right">("auto");
   const annotationLayersRef = useRef<Record<string, Container>>({});
   useEffect(() => {
@@ -419,34 +472,11 @@ const Replayer = () => {
     [clusteringResult],
   );
 
-  const listClusterCaptions = useCallback(
-    (egoName: string, clusterLabel: string) => {
-      if (selectedTrialIds.value.length === 0) return [];
-      const ctx = clusterAnalysisByEgo?.[egoName] ?? null;
-      return listReplayerClusterCaptions({
-        clusterLabel,
-        ctx,
-        selectedTrialIds,
-        highlightRolesByTrialId,
-        trialClusterLabel: (trialId: string) =>
-          captionTrialClusterLabel(egoName, trialId),
-      });
-    },
-    [
-      clusterAnalysisByEgo,
-      selectedTrialIds,
-      highlightRolesByTrialId,
-      captionTrialClusterLabel,
-    ],
-  );
-
   const getClusterCaption = useCallback(
     (egoName: string, clusterLabel: string) => {
       if (selectedTrialIds.value.length === 0) return null;
 
       const ctx = clusterAnalysisByEgo?.[egoName] ?? null;
-      const panelKey = `${egoName}:${clusterLabel}`;
-
       return resolveReplayerClusterCaption({
         clusterLabel,
         ctx,
@@ -454,7 +484,7 @@ const Replayer = () => {
         highlightRolesByTrialId,
         trialClusterLabel: (trialId: string) =>
           captionTrialClusterLabel(egoName, trialId),
-        preferredOptionId: captionChoiceByPanel[panelKey] ?? null,
+        preferredOptionId: null,
       });
     },
     [
@@ -462,42 +492,8 @@ const Replayer = () => {
       selectedTrialIds,
       highlightRolesByTrialId,
       captionTrialClusterLabel,
-      captionChoiceByPanel,
     ],
   );
-
-  const firstActiveCaption = useMemo(() => {
-    for (const egoName of egos) {
-      const ctx = clusterAnalysisByEgo?.[egoName];
-      const labels = ctx?.hasAnalysis
-        ? Object.keys(ctx.interpretations)
-        : Object.keys(clusterInfo?.[egoName] ?? {});
-      for (const label of labels) {
-        const caption = getClusterCaption(egoName, label);
-        if (caption) return { ...caption, egoName };
-      }
-      // Fallback: still try visible cluster windows from clustering result.
-      if (labels.length === 0 && clusteringResult?.[egoName]?.data) {
-        const seen = new Set<string>();
-        for (const trialId of Object.keys(clusteringResult[egoName].data)) {
-          const lab = String(
-            clusteringResult[egoName].data[trialId]?.label ?? "",
-          );
-          if (!lab || seen.has(lab)) continue;
-          seen.add(lab);
-          const caption = getClusterCaption(egoName, lab);
-          if (caption) return { ...caption, egoName };
-        }
-      }
-    }
-    return null;
-  }, [
-    egos,
-    clusterAnalysisByEgo,
-    clusterInfo,
-    clusteringResult,
-    getClusterCaption,
-  ]);
 
   // Phase B annotations are generated from action.yaml by the Analyzer. Fetching
   // is read-only; a missing artifact simply yields no labels rather than a caption.
@@ -856,12 +852,12 @@ const Replayer = () => {
         key, t, background: color, shape, trials: [] as string[],
       }));
     }
-    const eventsByTime = new Map<string, { t: number; colors: Set<string>; trials: Set<string> }>();
+    const eventsByTime = new Map<string, { t: number; colors: Set<string>; trials: Set<string>; labels: Set<string> }>();
     for (const { clusterLabel, active } of timelinesByPanel) {
       for (const t of active.eventTimes) {
         if (t < 0 || t > timelineMaxSec + 0.005001) continue;
         const key = t.toFixed(2);
-        const event = eventsByTime.get(key) ?? { t, colors: new Set<string>(), trials: new Set<string>() };
+        const event = eventsByTime.get(key) ?? { t, colors: new Set<string>(), trials: new Set<string>(), labels: new Set<string>() };
         event.colors.add(active.color);
         event.trials.add(`C${clusterLabel} · Trial ${active.trialId}`);
         eventsByTime.set(key, event);
@@ -871,26 +867,11 @@ const Replayer = () => {
       const colors = [...event.colors];
       const background = colors.length === 1 ? colors[0] : `conic-gradient(${colors.map((color, index) =>
         `${color} ${index / colors.length * 100}% ${(index + 1) / colors.length * 100}%`).join(", ")})`;
-      return { key, t: event.t, background, shape: "circle", trials: [...event.trials] };
+      const sentence = [...event.labels].join(" · ");
+      const detail = sentence.length > 180 ? `${sentence.slice(0, 180)}…` : sentence || undefined;
+      return { key, t: event.t, background, shape: "circle" as const, trials: [...event.trials], detail };
     }).sort((a, b) => a.t - b.t);
-  }, [timelineMarkers, timelineMaxSec, timelinesByPanel]);
-  const egoKinematicsFor = useCallback(
-    (egoName: string, medoidId: string | undefined) => {
-      if (!medoidId || !trajectories) {
-        return { velocityMps: null, accelMps2: null };
-      }
-      const egoTrajectories = trajectories[egoName] ?? trajectories["main"] ?? {};
-      const traj =
-        egoTrajectories[medoidId] ??
-        egoTrajectories[String(Number(medoidId))] ??
-        undefined;
-      const egoPoses = traj?.trajectory?.Ego as
-        | Array<{ x: number; y: number; speed?: number }>
-        | undefined;
-      return sampleEgoKinematicsAtTime(traj?.time, egoPoses, displayTimeSec);
-    },
-    [trajectories, displayTimeSec],
-  );
+  }, [timelineMarkers, timelineMaxSec, timelinesByPanel, trialTimelines]);
 
 
   useEffect(() => {
@@ -1554,8 +1535,10 @@ const Replayer = () => {
           }
         }
         function syncViewportTransform(master: Viewport, target: Viewport) {
-          // Zoom only: each pane centers on its own focus ego during playback.
+          // Keep each pane framed on its own focus when another pane zooms.
+          const center = target.center;
           target.scale.copyFrom(master.scale);
+          target.moveCenter(center.x, center.y);
         }
         const flatViewers: {
           app: Application;
@@ -1898,6 +1881,7 @@ const Replayer = () => {
                         y: item.y,
                         yaw: item.yaw,
                         s_ratio: item.s_ratio,
+                        speed: item.speed,
                       };
                     }),
                   );
@@ -1921,46 +1905,7 @@ const Replayer = () => {
           }
         }
 
-        const applyCameraFollow = (
-          time: number | null,
-          sRatio: number | null,
-          opts?: { setInitialOrientation?: boolean },
-        ) => {
-          const focus = cameraFocusRef.current;
-          const focusId = resolveReplayerFocusTrial({
-            availableTrialIds: Object.keys(agentsData),
-            replayerTraceByCluster: focus.replayerTraceByCluster,
-            replayerTraceTrialId: focus.replayerTraceTrialId,
-            viewerClusterLabel: viewerName,
-            clusterAnalysis: focus.clusterAnalysisByEgo?.[egoName] ?? null,
-            selectedTrialIds: focus.selectedTrialIds,
-            highlightRolesByTrialId: focus.highlightRolesByTrialId,
-          });
-          if (focusId == null) return;
-          const egoAgent = agentsData[focusId]?.["Ego"];
-          if (egoAgent == null) return;
-          const pos =
-            time != null
-              ? egoAgent.getPositionAtTime(time)
-              : sRatio != null
-                ? egoAgent.getPositionAtS(sRatio)
-                : null;
-          if (pos?.x == null || pos?.y == null) return;
-          // Same display as before: map orientation is fixed after framing.
-          // Only translate so the focus ego stays centered — do not rotate
-          // with ego yaw during playback.
-          sceneNode.pivot.set(pos.x, pos.y);
-          sceneNode.position.set(0, 0);
-          if (opts?.setInitialOrientation) {
-            const yaw = pos.yaw ?? 0;
-            sceneNode.rotation = -(-yaw + 3.14 / 2);
-          }
-          viewport.moveCenter(0, 0);
-        };
-
-        // Initial framing: match legacy ego-aligned orientation once, then follow
-        // by translation only.
-        applyCameraFollow(0, null, { setInitialOrientation: true });
+        followPaneCamera(egoName, viewerName, agentsData, { sceneNode, viewport }, { time: 0 }, true);
         viewport.setZoom(5);
 
         const update = (time: number, selectedTrial: string | null) => {
@@ -1988,7 +1933,7 @@ const Replayer = () => {
             }
           }
 
-          applyCameraFollow(time, null);
+          followPaneCamera(egoName, viewerName, agentsData, { sceneNode, viewport }, { time });
           return selectedPoseDrawn;
         };
         let drawnTime: number | null = null;
@@ -2063,6 +2008,7 @@ const Replayer = () => {
     clusterInfo,
     filteredTrialIds,
     searchSelection,
+    followPaneCamera,
     // colorMode,
   ]);
 
@@ -2149,11 +2095,28 @@ const Replayer = () => {
         const { app, viewport, sceneNode } = viewer;
         const panelTimeline = timelinesByPanel.find((entry) => entry.key === `${egoName}:${viewerName}`)
           ?? (viewerName === "main" ? timelinesByPanel.find((entry) => pane.agentsData[entry.active.trialId]) : undefined);
-        const document = panelTimeline
-          ? annotationsByTrial[panelTimeline.active.trialId]
-          : Object.values(annotationsByTrial).find((item) => pane.agentsData[String(item.trial_id)]);
-        const trial = document && pane.agentsData[String(document.trial_id)];
+        const trialId = panelTimeline?.active.trialId
+          ?? selectedTrialIds.value.map(String).find((id) => pane.agentsData[id])
+          ?? Object.keys(pane.agentsData).find((id) => annotationsByTrial[id])
+          ?? Object.keys(pane.agentsData)[0];
+        const document = annotationsByTrial[trialId];
+        const trial = pane.agentsData[trialId];
         const records = document?.annotations ?? [];
+        const markerBelongsToPanel = !panelTimeline || (selectedEvent != null &&
+          panelTimeline.active.eventTimes.some((time) => time.toFixed(2) === selectedEvent.key));
+        const clickedTime = selectedEvent && markerBelongsToPanel && clipTimePaused &&
+          Math.abs(selectedEvent.t - displayTimeSec) <= 0.051 ? selectedEvent.t : null;
+        const savedEvents = trialTimelines[trialId] ?? [];
+        const importantAnnotations = records.filter((event) => event.verb === "collision" ||
+          (event.actor.name === "Ego" && notableActions.has(event.evidence.action)));
+        const savedEvent = clickedTime != null
+          ? savedEvents.find(({ time_s }) => Math.abs(time_s - clickedTime) <= 0.051) : undefined;
+        const noteEvent = showTrialAnalysis ? clickedTime != null ? savedEvent : savedEvents.findLast((event) =>
+          event.time_s <= displayTimeSec + 0.005001 && displayTimeSec < event.time_s + AGENT_NOTE_SECONDS) : undefined;
+        const noteAnnotations = noteEvent ? importantAnnotations.filter((item) =>
+          Math.abs(item.start_time - noteEvent.time_s) <= 0.051) : [];
+        const noteContacts = noteAnnotations.filter((item) => item.verb === "collision").map((item) => item.actor.name);
+        const noteRoles = actorHighlights(noteEvent, Object.keys(trial ?? {}), noteContacts);
         let previousTransform = "";
         const draw = () => {
           if (layer.destroyed || viewport.destroyed) return;
@@ -2165,15 +2128,46 @@ const Replayer = () => {
           for (const child of layer.removeChildren()) child.destroy({ children: true });
           app.canvas.dataset.actionLabels = "";
           app.canvas.dataset.analysisTrial = document?.trial_id ?? "";
-          if (!showActorCards || timeOrS !== "time" || !document || !trial) return;
-          // Reserve the top row for Replayer controls and the optional summary.
+          app.canvas.dataset.highlightedActors = "";
+          app.canvas.dataset.velocityArrows = "";
+          if (timeOrS !== "time" || !trial) return;
           const occupied = [48, 48];
           const rendered: string[] = [];
+          const velocities: string[] = [];
           for (const [name, agent] of Object.entries(trial)) {
             const graphic = agent.sprite ?? agent.graphics;
-            if (graphic.destroyed || graphic.alpha === 0 || !agent.getPositionAtTime(displayTimeSec)) continue;
+            const pose = agent.getPositionAtTime(displayTimeSec);
+            if (graphic.destroyed || graphic.alpha === 0 || !pose) continue;
             const actor = graphic.getGlobalPosition();
             if (actor.x < 0 || actor.y < 0 || actor.x > width || actor.y > height) continue;
+            const recordedSpeed = pose.speed != null && Number.isFinite(pose.speed) ? pose.speed : undefined;
+            const before = agent.getPositionAtTime(displayTimeSec - 0.15);
+            const after = agent.getPositionAtTime(displayTimeSec + 0.15);
+            const speedStart = before ?? pose;
+            const speedEnd = after ?? pose;
+            const dx = speedEnd.x - speedStart.x;
+            const dy = speedEnd.y - speedStart.y;
+            const speedWindow = (Number(Boolean(before)) + Number(Boolean(after))) * 0.15;
+            const distance = Math.hypot(dx, dy);
+            const speedMps = recordedSpeed ?? (speedWindow > 0 ? distance / speedWindow : undefined);
+            const estimatedSpeed = recordedSpeed == null && speedMps != null;
+            if (showVelocity && speedMps != null && speedMps >= 0.2) {
+              const course = distance > 0.01 ? Math.atan2(dy, dx) : pose.yaw;
+              const direction = sceneNode.toGlobal({ x: pose.x + Math.cos(course), y: pose.y + Math.sin(course) });
+              const origin = sceneNode.toGlobal({ x: pose.x, y: pose.y });
+              const angle = Math.atan2(direction.y - origin.y, direction.x - origin.x);
+              const length = speedMps * VELOCITY_PIXELS_PER_MPS;
+              const head = Math.min(7, length / 2);
+              const arrow = new Graphics()
+                .moveTo(0, 0).lineTo(length, 0)
+                .moveTo(length - head, -head / 2).lineTo(length, 0).lineTo(length - head, head / 2)
+                .stroke({ color: VELOCITY_COLOR, width: 2.5, cap: "round", join: "round" });
+              arrow.rotation = angle;
+              arrow.position.set(actor.x, actor.y);
+              layer.addChild(arrow);
+              velocities.push(`${name}: ${speedMps.toFixed(1)} m/s`);
+            }
+            if (!noteEvent) continue;
             const actorRecords = records.filter((item) => item.actor.name === name);
             const spans = actorRecords.filter((item) => item.end_time > item.start_time);
             const current = spans.findLast((item) =>
@@ -2189,43 +2183,47 @@ const Replayer = () => {
               ?? latestEvents.find((item) => item.evidence.action === "NEAR_MISS") ?? latestEvents[0];
             const action = current ?? ended;
             const first = event ?? action;
-            const behavior = action ? `${ended ? "Ended: " : ""}${action.short_label}` : "No labelled manoeuvre";
-            const interval = action && `${action.start_time.toFixed(1)}–${action.end_time.toFixed(1)} s`;
-            const actionMetrics = action && compactMetrics(action);
-            const eventMetrics = event && compactMetrics(event);
-            const contextTime = event?.start_time ?? ended?.end_time ?? action?.start_time;
-            const position = contextTime == null ? null : agent.getPositionAtTime(contextTime);
-            let context: string | undefined;
-            if (position && contextTime != null && (event || (action && action.verb !== "stopped"))) {
-              const neighbours = Object.entries(trial).flatMap(([otherName, other]) => {
-                if (otherName === name || (event && name !== "Ego" && otherName !== "Ego")) return [];
-                const point = other.getPositionAtTime(contextTime);
-                return point ? [{ name: otherName, distance: Math.hypot(point.x - position.x, point.y - position.y) }] : [];
-              });
-              const nearest = neighbours.sort((a, b) => a.distance - b.distance)[0];
-              if (nearest) {
-                context = `${nearest.name} · ${nearest.distance.toFixed(1)} m centre gap at ${contextTime.toFixed(1)} s`;
+            const noteRole = noteRoles.get(name);
+            let note = noteEvent?.agent_notes?.find(({ agent }) => agent === name)?.note;
+            if (noteEvent && noteRole && !Array.isArray(noteEvent.agent_notes) && noteAnnotations.length) {
+              if (noteContacts.length > 1) {
+                note = `Contact with ${noteContacts.find((other) => other !== name)}`;
+              } else if (noteRole === "primary") {
+                note = noteAnnotations.find((item) => item.actor.name === name)?.short_label;
+              } else {
+                const clause = noteEvent.label.split("⇒")[0].split(";").find((part) => part.includes(name));
+                const context = clause?.slice(clause.indexOf(name) + name.length);
+                const bearing = context && /\b(ahead-left|ahead-right|behind-left|behind-right|alongside|ahead|behind)\b/i.exec(context)?.[0];
+                const trend = context && /\b(?:the )?gap (closing|opening)\b/i.exec(context)?.[1];
+                note = [current?.verb === "stopped" && "Stopped", bearing, trend && `gap ${trend}`]
+                  .filter(Boolean).join(" · ") || "Involved in encounter";
               }
             }
-            const lines = [
-              interval ? `${behavior} · ${interval}` : behavior,
-              actionMetrics,
-              event && `${event.short_label}${event.verb === "conflict" && name !== "Ego" ? " with Ego" : ""} at ${event.start_time.toFixed(2)} s`,
-              eventMetrics || context,
-            ].filter(Boolean);
-            const textWidth = Math.max(30, Math.min(228, width / 2 - 24));
+            if (Array.isArray(noteEvent?.agent_notes)) {
+              note = cardNote(note, noteEvent.label, noteEvent.actor === name);
+            } else if (note) {
+              note = replayCardText(note, noteEvent?.label);
+            }
+            if (!note) continue;
+            const detailRole = noteRoles.get(name);
+            const gaps = detailRole ? [...noteRoles.keys()].flatMap((other) => {
+              if (other === name || (detailRole === "related" && noteRoles.get(other) !== "primary")) return [];
+              const otherPose = trial[other]?.getPositionAtTime(displayTimeSec);
+              return otherPose ? [{ actor: other, metres: Math.hypot(otherPose.x - pose.x, otherPose.y - pose.y) }] : [];
+            }) : [];
+            const textWidth = Math.max(30, Math.min(196, width / 2 - 24));
             const title = new Text({ text: name, style: { fill: "#193653", fontSize: 14, fontWeight: "bold" } });
             const body = new Text({
-              text: lines.join("\n"),
+              text: note,
               style: { fill: "#203149", fontSize: 13, lineHeight: 18, wordWrap: true, wordWrapWidth: textWidth },
             });
             const label = new Container({
-              eventMode: first ? "static" : "none",
-              cursor: first ? "pointer" : "default",
+              eventMode: "static",
+              cursor: "pointer",
             });
             body.y = title.height + 4;
             label.addChild(title, body);
-            const w = Math.min(244, width / 2 - 10), h = label.height + 16;
+            const w = Math.min(Math.max(title.width, body.width) + 16, width / 2 - 10), h = label.height + 16;
             const preferred = actorCardSide === "right" ? 1 : actorCardSide === "left" ? 0 : name === "Ego" ? 0 : 1;
             const side = (actorCardSide === "auto" ? [preferred, 1 - preferred] : [preferred]).find((index) =>
               occupied[index] + h <= height - 8 && w < width / 2 - 8);
@@ -2240,16 +2238,19 @@ const Replayer = () => {
               .stroke({ color: "#aab9c8", width: 1 });
             label.position.set(x + 8, y + 7);
             label.hitArea = new Rectangle(-8, -7, w, h);
-            if (first) label.on("pointertap", () => {
-              if (batchId) recordReplayerActor({ batchId, egoName, run: document.run, trialId: String(document.trial_id), trackId: String(first.actor.track_id) });
+            label.on("pointertap", () => {
+              dispatch(batchSlice.actions.setClipPaused(true));
+              if (batchId && first && document) recordReplayerActor({ batchId, egoName, run: document.run, trialId: String(document.trial_id), trackId: String(first.actor.track_id) });
               setSelectedAnnotation({
-                ...first, evidenceUrl: document.evidenceUrl, capability: document.capability, visibility: document.visibility,
+                actor: name, time: displayTimeSec, speed: speedMps, estimatedSpeed, annotation: first, gaps,
+                evidenceUrl: document?.evidenceUrl, capability: document?.capability, visibility: document?.visibility,
               });
             });
             layer.addChild(card, label);
-            rendered.push(`${name}: ${behavior}${event ? ` · ${event.short_label}` : ""}`);
+            rendered.push(`${name}: ${note}`);
           }
           app.canvas.dataset.actionLabels = rendered.join(" | ");
+          app.canvas.dataset.velocityArrows = velocities.join(" | ");
         };
         draw();
         app.ticker.add(draw);
@@ -2257,47 +2258,22 @@ const Replayer = () => {
       }
     }
     return () => cleanup.forEach((remove) => remove());
-  }, [annotationsByTrial, timelinesByPanel, batchId, displayTimeSec, timeOrS, viewerData, viewers, showActorCards, actorCardSide]);
+  }, [annotationsByTrial, timelinesByPanel, trialTimelines, selectedEvent, selectedTrialIds, clipTimePaused, batchId, displayTimeSec, timeOrS, viewerData, viewers, showVelocity, showTrialAnalysis, actorCardSide, dispatch]);
 
-  // Recenter on the focus ego when the right-click trace target changes (paused).
+  // A paused drag or zoom lasts until playback resumes, a seek, or a focus change.
   useEffect(() => {
-    if (viewerData == null || viewers == null || timeOrS !== "time") return;
-    if (!clipTimePaused) return;
+    if (!viewerData || !viewers || timeOrS !== "time") return;
     const time = currentPlayhead();
-    for (const egoName of Object.keys(viewerData)) {
-      for (const viewerName of Object.keys(viewerData[egoName])) {
-        const agentsData = viewerData[egoName][viewerName].agentsData;
+    for (const [egoName, panes] of Object.entries(viewerData)) {
+      for (const [viewerName, { agentsData }] of Object.entries(panes)) {
         const viewer = viewers[egoName]?.[viewerName];
-        if (!viewer || viewer.sceneNode.destroyed || viewer.viewport.destroyed) continue;
-        const focus = cameraFocusRef.current;
-        const focusId = resolveReplayerFocusTrial({
-          availableTrialIds: Object.keys(agentsData),
-          replayerTraceByCluster: focus.replayerTraceByCluster,
-          replayerTraceTrialId: focus.replayerTraceTrialId,
-          viewerClusterLabel: viewerName,
-          clusterAnalysis: focus.clusterAnalysisByEgo?.[egoName] ?? null,
-          selectedTrialIds: focus.selectedTrialIds,
-          highlightRolesByTrialId: focus.highlightRolesByTrialId,
-        });
-        if (focusId == null) continue;
-        const egoAgent = agentsData[focusId]?.["Ego"];
-        if (egoAgent == null) continue;
-        const pos = egoAgent.getPositionAtTime(time);
-        if (pos?.x == null || pos?.y == null) continue;
-        viewer.sceneNode.pivot.set(pos.x, pos.y);
-        viewer.sceneNode.position.set(0, 0);
-        // Keep framing orientation — do not rewrite rotation on follow.
-        viewer.viewport.moveCenter(0, 0);
+        if (viewer) followPaneCamera(egoName, viewerName, agentsData, viewer, { time });
       }
     }
   }, [
-    replayerTraceTrialId,
-    replayerTraceByCluster,
-    viewerData,
-    viewers,
-    clipTimePaused,
-    timeOrS,
-    clipTimeManualOverride,
+    replayerTraceTrialId, replayerTraceByCluster, selectedTrialIds, clusterAnalysisByEgo,
+    highlightRolesByTrialId, viewerData, viewers, clipTimePaused, timeOrS, seekRevision,
+    currentPlayhead, followPaneCamera,
   ]);
 
   useEffect(() => {
@@ -2327,29 +2303,13 @@ const Replayer = () => {
         }
 
         const viewer = viewers?.[egoName]?.[viewerName];
-        if (viewer == null) continue;
-        const focus = cameraFocusRef.current;
-        const focusId = resolveReplayerFocusTrial({
-          availableTrialIds: Object.keys(agentsData),
-          replayerTraceByCluster: focus.replayerTraceByCluster,
-          replayerTraceTrialId: focus.replayerTraceTrialId,
-          viewerClusterLabel: viewerName,
-          clusterAnalysis: focus.clusterAnalysisByEgo?.[egoName] ?? null,
-          selectedTrialIds: focus.selectedTrialIds,
-          highlightRolesByTrialId: focus.highlightRolesByTrialId,
-        });
-        if (focusId == null) continue;
-        const egoAgent = agentsData[focusId]?.["Ego"];
-        if (egoAgent == null) continue;
-        const pos = egoAgent.getPositionAtS(sliderSRatio);
-        if (pos?.x == null || pos?.y == null) continue;
-        viewer.sceneNode.pivot.set(pos.x, pos.y);
-        viewer.sceneNode.position.set(0, 0);
-        // Keep framing orientation — do not rewrite rotation on follow.
-        viewer.viewport.moveCenter(0, 0);
+        if (viewer) followPaneCamera(egoName, viewerName, agentsData, viewer, { sRatio: sliderSRatio });
       }
     }
-  }, [viewerData, sliderSRatio, viewers, timeOrS, replayerTraceByCluster]);
+  }, [
+    viewerData, sliderSRatio, viewers, timeOrS, replayerTraceByCluster, replayerTraceTrialId,
+    selectedTrialIds, clusterAnalysisByEgo, highlightRolesByTrialId, followPaneCamera,
+  ]);
 
   let canvases: ReactNode = null;
   if (
@@ -2468,105 +2428,6 @@ const Replayer = () => {
                 </Stack>
 
                 <ReplayerFrameBorder color={color} />
-
-                {/* Caption selector (top-right) + text box below; Motive button bottom-right.
-                    Size to content with maxHeight (do NOT pin top+bottom — that stretched a
-                    full-height overlay over the map/heatmap in short stacked frames). */}
-                {(() => {
-                  const panelKey = `${egoName}:${label}`;
-                  const captionOptions = listClusterCaptions(egoName, label);
-                  const panelCaption = getClusterCaption(egoName, label);
-                  if (!showTrialAnalysis || !panelCaption || timeOrS !== "time") return null;
-                  const motiveKey = panelKey;
-                  const hasSelector = captionOptions.length > 1;
-                  const hasMotive = Boolean(panelCaption.motiveSummary);
-                  return (
-                    <>
-                      <Box
-                        sx={{
-                          position: "absolute",
-                          top: 10,
-                          right: 16,
-                          width: 280,
-                          maxWidth: "48%",
-                          // Cap to this frame only; leave room for Motive / Contrast.
-                          maxHeight: hasMotive
-                            ? "calc(100% - 56px)"
-                            : "calc(100% - 12px)",
-                          overflowY: "auto",
-                          overflowX: "hidden",
-                          zIndex: 22,
-                          pointerEvents: "auto",
-                        }}
-                      >
-                        {hasSelector && (
-                          <Button
-                            size="small"
-                            variant="contained"
-                            endIcon={<ArrowDropDown />}
-                            onClick={(e) =>
-                              setCaptionMenu({
-                                panelKey,
-                                egoName,
-                                clusterLabel: label,
-                                anchor: e.currentTarget,
-                              })
-                            }
-                            sx={{
-                              mb: 0.75,
-                              position: "sticky",
-                              top: 0,
-                              zIndex: 1,
-                              width: "100%",
-                              justifyContent: "space-between",
-                              textTransform: "none",
-                              fontSize: 11,
-                              py: 0.25,
-                              bgcolor: "rgba(20,20,20,0.82)",
-                              color: "#fff",
-                              "&:hover": { bgcolor: "rgba(40,40,40,0.9)" },
-                            }}
-                          >
-                            {panelCaption.optionLabel}
-                          </Button>
-                        )}
-                        <EgoTimelineBox
-                          summary={panelCaption.summary}
-                          timeSec={displayTimeSec}
-                          title={panelCaption.title}
-                          variant="chat"
-                          borderColor={color}
-                          compact
-                          {...egoKinematicsFor(egoName, panelCaption.trialId)}
-                        />
-                      </Box>
-                      {hasMotive && (
-                        <Button
-                          size="small"
-                          variant="contained"
-                          onClick={() =>
-                            setMotiveOpen({
-                              key: motiveKey,
-                              title: panelCaption.title,
-                              text: panelCaption.motiveSummary as string,
-                            })
-                          }
-                          sx={{
-                            position: "absolute",
-                            bottom: 16,
-                            right: 16,
-                            zIndex: 21,
-                            pointerEvents: "auto",
-                          }}
-                        >
-                          {panelCaption.narrativeKind === "contrast"
-                            ? "Contrast explanation"
-                            : "Motive summary"}
-                        </Button>
-                      )}
-                    </>
-                  );
-                })()}
               </Stack>
             );
           })}
@@ -2579,62 +2440,6 @@ const Replayer = () => {
         <Box ref={mainCanvasContainerRef} sx={{ position: "absolute", inset: 0, overflow: "hidden" }}>
           <canvas key={`${canvasLayoutKey}:${timeOrS}`} id="replayer-main-main-canvas" ref={canvasRef} style={{ display: "block" }} />
         </Box>
-        {showTrialAnalysis && firstActiveCaption && timeOrS === "time" && (
-          <>
-            <Box
-              sx={{
-                position: "absolute",
-                top: 16,
-                right: 20,
-                width: 400,
-                maxWidth: "48%",
-                maxHeight: firstActiveCaption.motiveSummary
-                  ? "calc(100% - 64px)"
-                  : "calc(100% - 16px)",
-                overflowY: "auto",
-                overflowX: "hidden",
-                zIndex: 20,
-                pointerEvents: "auto",
-              }}
-            >
-              <EgoTimelineBox
-                summary={firstActiveCaption.summary}
-                timeSec={displayTimeSec}
-                title={firstActiveCaption.title}
-                variant="chat"
-                borderColor="#888"
-                compact
-                {...egoKinematicsFor(
-                  firstActiveCaption.egoName,
-                  firstActiveCaption.trialId,
-                )}
-              />
-            </Box>
-            {firstActiveCaption.motiveSummary && (
-              <Button
-                size="small"
-                variant="contained"
-                onClick={() =>
-                  setMotiveOpen({
-                    key: "main",
-                    title: firstActiveCaption.title,
-                    text: firstActiveCaption.motiveSummary as string,
-                  })
-                }
-                sx={{
-                  position: "absolute",
-                  bottom: 56,
-                  right: 16,
-                  zIndex: 21,
-                }}
-              >
-                {firstActiveCaption.narrativeKind === "contrast"
-                  ? "Contrast explanation"
-                  : "Motive summary"}
-              </Button>
-            )}
-          </>
-        )}
       </Stack>
     );
   }
@@ -2782,10 +2587,13 @@ const Replayer = () => {
         }}>Ask about this moment</MenuItem>
       </Menu>
 
-      <Stack direction="row" gap={1} sx={{ px: 1, flexShrink: 0 }}>
+      <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1} sx={{ px: 1, flexShrink: 0, width: "100%" }}>
         {timeOrS === "time" && (
           <Button size="small" disabled={motionLoading && clipTimePaused && !comparisonTrajectory} startIcon={clipTimePaused ? <PlayArrow /> : <Pause />}
-            onClick={() => dispatch(batchSlice.actions.setClipPaused(!store.getState().batch.clipPaused))}>
+            onClick={() => {
+              setSelectedEvent(null);
+              dispatch(batchSlice.actions.setClipPaused(!store.getState().batch.clipPaused));
+            }}>
             {clipTimePaused ? "Play" : "Pause"}
           </Button>
         )}
@@ -2794,21 +2602,29 @@ const Replayer = () => {
           chat.setReplayerPrompt(captureReplayPrompt());
           chat.setOpen(true);
         }}>Ask about this moment</Button>
-        <ToggleButton size="small" value="actor-cards" selected={showActorCards}
-          onChange={() => setShowActorCards((visible) => !visible)}>Vehicle cards</ToggleButton>
+        {timeOrS === "time" && <>
+          <ToggleButton size="small" value="velocity" selected={showVelocity}
+            onChange={() => setShowVelocity((visible) => !visible)}>Velocity</ToggleButton>
+          {showVelocity && <Stack direction="row" gap={0.5} alignItems="center">
+            <Box aria-hidden="true" sx={{ width: VELOCITY_PIXELS_PER_MPS * 5, height: 2, bgcolor: VELOCITY_COLOR,
+              position: "relative", "&::after": { content: '""', position: "absolute", right: 0, top: -3,
+                width: 0, height: 0, borderLeft: `6px solid ${VELOCITY_COLOR}`,
+                borderTop: "4px solid transparent", borderBottom: "4px solid transparent" } }} />
+            <Typography variant="caption" color="text.secondary">5 m/s</Typography>
+          </Stack>}
+        </>}
+        <ToggleButton size="small" value="trial-analysis" selected={showTrialAnalysis}
+          onChange={() => {
+            setShowTrialAnalysis((visible) => !visible);
+            setSelectedAnnotation(null);
+          }}>Trial analysis</ToggleButton>
+        {timeOrS === "time" && showTrialAnalysis && <CardSideButton side={actorCardSide} onChange={setActorCardSide} />}
         <ToggleButton size="small" value="conditional-analysis" selected={showConditional}
           onChange={() => {
             dispatch(batchSlice.actions.setClipPaused(true));
             setShowConditional((visible) => !visible);
-          }}>Liability attribution</ToggleButton>
-        {showActorCards && <ToggleButtonGroup size="small" exclusive value={actorCardSide}
-          aria-label="Vehicle card placement" onChange={(_, side) => { if (side) setActorCardSide(side); }}>
-          <ToggleButton value="auto">Auto</ToggleButton>
-          <ToggleButton value="left">Left</ToggleButton>
-          <ToggleButton value="right">Right</ToggleButton>
-        </ToggleButtonGroup>}
-        <ToggleButton size="small" value="trial-analysis" selected={showTrialAnalysis}
-          onChange={() => setShowTrialAnalysis((visible) => !visible)}>Trial analysis</ToggleButton>
+          }}
+          sx={{ ml: "auto" }}>Liability attribution</ToggleButton>
       </Stack>
       <Stack
         sx={{
@@ -2837,7 +2653,14 @@ const Replayer = () => {
           width="99%"
           step={timeOrS === "time" ? (timelineMaxSec || 1) / 100_000 : 0.001}
           markers={timeOrS === "time" && timelineMaxSec > 0 ? sharedMarkers : undefined}
+          selectedMarkerKey={clipTimePaused && selectedEvent && Math.abs(displayTimeSec - selectedEvent.t) <= 0.051
+            ? selectedEvent.key : undefined}
+          onMarkerSeek={({ key, t }) => {
+            setSelectedEvent({ key, t });
+            seekTo(Math.min(t, timelineMaxSec));
+          }}
           onSeek={(value) => {
+            setSelectedEvent(null);
             if (timeOrS === "time") {
               if (timelineMaxSec <= 0) return;
               dispatch(interactionSlice.actions.record(panelName + ".time_slider"));
@@ -2897,100 +2720,47 @@ const Replayer = () => {
         </Stack>
       </Stack>
 
-      <Menu
-        anchorEl={captionMenu?.anchor ?? null}
-        open={captionMenu != null}
-        onClose={() => setCaptionMenu(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
-      >
-        {(captionMenu
-          ? listClusterCaptions(captionMenu.egoName, captionMenu.clusterLabel)
-          : []
-        ).map((opt) => {
-          const selectedId =
-            (captionMenu && captionChoiceByPanel[captionMenu.panelKey]) ||
-            (captionMenu
-              ? getClusterCaption(captionMenu.egoName, captionMenu.clusterLabel)
-                  ?.optionId
-              : undefined);
-          return (
-            <MenuItem
-              key={opt.optionId}
-              selected={selectedId === opt.optionId}
-              onClick={() => {
-                if (!captionMenu) return;
-                setCaptionChoiceByPanel((prev) => ({
-                  ...prev,
-                  [captionMenu.panelKey]: opt.optionId,
-                }));
-                setCaptionMenu(null);
-              }}
-            >
-              {opt.optionLabel}
-            </MenuItem>
-          );
-        })}
-      </Menu>
-
-      <Dialog
-        open={motiveOpen != null}
-        onClose={() => setMotiveOpen(null)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle>{motiveOpen?.title ?? "Motive summary"}</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-            {motiveOpen?.text ?? ""}
-          </Typography>
-        </DialogContent>
-      </Dialog>
-
       <Dialog
         open={selectedAnnotation != null}
         onClose={() => setSelectedAnnotation(null)}
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>Evidence — {selectedAnnotation?.short_label ?? "annotation"}</DialogTitle>
+        <DialogTitle>{selectedAnnotation?.actor} evidence</DialogTitle>
         <DialogContent>
           {selectedAnnotation && (
-            <Stack spacing={1.25} sx={{ pt: 0.5 }}>
-              <Typography variant="body2">
-                <b>Actor:</b> {selectedAnnotation.actor.name} (track {selectedAnnotation.actor.track_id}; {selectedAnnotation.actor.role})
+            <Stack spacing={0.75} sx={{ pt: 0.5 }}>
+              <Typography variant="body2">{selectedAnnotation.time.toFixed(2)} s
+                {selectedAnnotation.speed != null
+                  ? ` · ${selectedAnnotation.estimatedSpeed ? "≈" : ""}${selectedAnnotation.speed.toFixed(2)} m/s` : ""}
               </Typography>
-              <Typography variant="body2">
-                <b>Interval:</b> {selectedAnnotation.start_time.toFixed(2)}–{selectedAnnotation.end_time.toFixed(2)} s
-              </Typography>
-              <Typography variant="body2">
-                <b>Evidence:</b> {selectedAnnotation.evidence.status} from {selectedAnnotation.evidence.source} via {selectedAnnotation.evidence.method}.
-              </Typography>
-              <Typography variant="body2">
-                Capability {selectedAnnotation.capability?.verdict ?? "unavailable"} · Detection {selectedAnnotation.capability?.detection ?? "unavailable"} · Visibility {selectedAnnotation.visibility ?? "unavailable"}
-              </Typography>
-              <Typography variant="body2">Causal relationship unavailable</Typography>
-              <Stack direction="row" gap={2}>
-                <a href={selectedAnnotation.evidenceUrl + "&kind=action"} target="_blank" rel="noreferrer">Action source</a>
-                {selectedAnnotation.capability && <a href={selectedAnnotation.evidenceUrl + "&kind=capability"} target="_blank" rel="noreferrer">Capability source</a>}
-                {selectedAnnotation.visibility && <a href={selectedAnnotation.evidenceUrl + "&kind=visibility"} target="_blank" rel="noreferrer">Visibility source</a>}
-              </Stack>
-              {selectedAnnotation.measurements.length > 0 && (
-                <Box>
-                  <Typography variant="subtitle2">Measurements</Typography>
-                  {selectedAnnotation.measurements.map((measurement) => (
-                    <Typography key={measurement.key} variant="body2">
-                      {measurement.key}: {measurement.value} {measurement.unit} ({measurement.status})
-                    </Typography>
-                  ))}
-                </Box>
+              {selectedAnnotation.annotation && (
+                <Typography variant="body2">{selectedAnnotation.annotation.short_label}
+                  {" · "}{selectedAnnotation.annotation.start_time.toFixed(2)} s
+                  {selectedAnnotation.annotation.start_time !== selectedAnnotation.annotation.end_time &&
+                    `–${selectedAnnotation.annotation.end_time.toFixed(2)} s`}
+                </Typography>
               )}
-              <Typography variant="caption" color="text.secondary">
-                This label describes a deterministic action event. It is not a perception, intent, legal-responsibility, certification, or avoidability conclusion.
-              </Typography>
+              {selectedAnnotation.annotation?.measurements.map(({ key, value, unit }) => (
+                <Typography key={key} variant="body2">{measurementLabels[key] ?? key.replaceAll("_", " ")} · {value} {unit}</Typography>
+              ))}
+              {selectedAnnotation.gaps.map(({ actor, metres }) => (
+                <Typography key={actor} variant="body2">{actor} centre gap · {metres.toFixed(2)} m</Typography>
+              ))}
+              {selectedAnnotation.evidenceUrl && <Stack direction="row" gap={1.5} flexWrap="wrap">
+                <Typography variant="caption"><a href={selectedAnnotation.evidenceUrl + "&kind=action"}
+                  target="_blank" rel="noreferrer">Action source</a></Typography>
+                {selectedAnnotation.capability && <Typography variant="caption"><a
+                  href={selectedAnnotation.evidenceUrl + "&kind=capability"}
+                  target="_blank" rel="noreferrer">Capability source</a></Typography>}
+                {selectedAnnotation.visibility && <Typography variant="caption"><a
+                  href={selectedAnnotation.evidenceUrl + "&kind=visibility"}
+                  target="_blank" rel="noreferrer">Visibility source</a></Typography>}
+              </Stack>}
             </Stack>
           )}
         </DialogContent>
+        <DialogActions><Button onClick={() => setSelectedAnnotation(null)}>Close</Button></DialogActions>
       </Dialog>
 
       <Stack direction="row" sx={{ position: "absolute" }}>
@@ -3044,11 +2814,12 @@ function interpolateLinear(
     x: p0.x + ratio * (p1.x - p0.x),
     y: p0.y + ratio * (p1.y - p0.y),
     s_ratio: p0.s_ratio + ratio * (p1.s_ratio - p0.s_ratio),
+    speed: p0.speed != null && p1.speed != null ? p0.speed + ratio * (p1.speed - p0.speed) : undefined,
     yaw: yaw,
   };
 }
 
-type Position = { x: number; y: number; yaw: number; s_ratio: number };
+type Position = { x: number; y: number; yaw: number; s_ratio: number; speed?: number };
 
 function getPositionAtTime(
   t: number,

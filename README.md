@@ -41,9 +41,9 @@ For already-saved data, start with the Dashboard. Running a **new analysis** may
 3. Wait for motion data to load. In **Replayer**, press **Play** and **Pause**, then move to approximately **9.70 s**.
 4. Select the CuttingIn vehicle card to inspect its behavior and evidence. Right-click the Replayer and choose **Ask about this moment**, then ask `What was the selected actor doing here?`.
 
-This evidence question does not need an LLM API key. Model-generated questions use the selected provider and key from **Analysis → Model setup**. Archived motion covers only 3,000 of 3,869 analysis trials and may load slowly; see [Phase B](plan1016-1020/PhaseB.md).
+This evidence question does not need an LLM API key. Model-generated questions use the selected provider and key from **Analysis → Model setup**. Archived motion covers only 3,000 of 3,869 analysis trials and may load slowly; see [Phase B](./plan1016-1020/archive/Phase_A-F_History.md#phase-b).
 
-Select **one trial in Parameter Space**, then open **Replayer → Liability attribution**. The local attribution needs no API key. For a cited AI explanation, enter your OpenAI key in **Analysis → Model setup**, then click **Explain with gpt-6-luna**. For the Google fallback, select **gemini-3.1-flash-lite** and enter your Google key in Model setup. The report shows token usage and estimated cost after the request. [Details](plan1016-1020/PhaseB.md#editable-liability-attribution)
+Select **one trial in Parameter Space** and open **Replayer → Liability attribution** to inspect a saved result when available. Generating a new analysis may use a paid provider. See the [evidence limits](./plan1016-1020/research/Application_Cases.md).
 
 For Phase D's approval-based actions, start the Dashboard with the following **instead of** the normal command in step 1; then use the same laptop SSH tunnel:
 
@@ -52,28 +52,27 @@ cd ~/Downloads/code/LAB/gpl-odd-project/app/dashboard
 GPL_REPLAYER_APPROVAL_ENABLED=1 GPL_REPLAYER_APPROVAL_SECRET="$(openssl rand -hex 32)" bun run dev --hostname 127.0.0.1
 ```
 
-See the [Phase D checklist](plan1016-1020/PhaseD.md) for the actions and confirmation steps.
+See the [approval policy](./plan1016-1020/archive/Phase_A-F_History.md#phase-d) for the actions and confirmation steps.
 
 ## What is available
 
-- **Phase A:** single-case collision and capability evidence. Conditional perception and braking profiles are illustrative assumptions; the latest extension is still being validated. [Phase A](plan1016-1020/PhaseA.md)
-- **Phase B–D:** vehicle-local Replayer evidence, context-aware Q&A and selected approval-based analysis tools. [Phase B](plan1016-1020/PhaseB.md) · [Phase C](plan1016-1020/PhaseC.md) · [Phase D](plan1016-1020/PhaseD.md)
-- **Phase E:** compare the coverage of two archived scenario populations. [Cross-scenario view](http://127.0.0.1:13000/batch/8?section=cross-scenario) · [Phase E](plan1016-1020/PhaseE.md)
-- **Phase F:** evaluation and demonstrations are in progress. [Phase F](plan1016-1020/PhaseF.md)
+- [Replay and scenario inspection](./plan1016-1020/archive/Phase_A-F_History.md) cover vehicle events, assumptions, saved analyses and approved lab actions.
+- [Cross-scenario view](http://127.0.0.1:13000/batch/8?section=cross-scenario) compares two archived populations with disjoint speed ranges.
+- [Evaluation checks](./plan1016-1020/evidence/Compatibility_Audit.md) describe the current limits of the archived benchmarks.
 
 The system does not establish legal responsibility or a certified safety boundary. Historical perception, response and braking data can be unavailable; assumptions remain labelled separately.
 
 ## Documentation and research commands
 
-- [Current progress and next steps](plan1016-1020/current_progress.md)
-- [Implementation plan](plan1016-1020/1016-1020implement_plan.md) and [meeting notes](plan1016-1020/1016-1020meeting.md)
+- [Current progress and next steps](./plan1016-1020/Current_Progress.md)
+- [Research roadmap](./plan1016-1020/Research_Roadmap.md) and [research index with original meeting records](./plan1016-1020/README.md)
 - [Demo walkthroughs](docs/demos/README.md) and [LLM pipeline](app/llm_pipeline/README.md)
-- [Full historical reference](README-reference.md): Analyzer setup, dataset/BEV generation, LLM commands, tests, Payload and troubleshooting. Its old startup and status text may be outdated; use this README and the phase notes first.
+- [Full historical reference](README-reference.md): Analyzer setup, dataset/BEV generation, LLM commands, tests, Payload and troubleshooting. Its old startup and status text may be outdated; use this README and the research index first.
 
 ## If something does not work
 
 - **Cannot open port 13000:** Check that the lab Dashboard shows `Ready` and the laptop SSH tunnel is still open. If the tunnel reports a port conflict, choose another local port.
 - **Port 3000 is already in use on the lab:** Run `ss -ltnp | grep ":3000"` in the lab terminal. Identify the process; if it is the correct Dashboard, use it rather than starting another server.
 - **No vehicle motion:** Wait for the loading message to disappear; the archived motion file does not contain every trial.
-- **Trial 12152 / six-cluster selection freezes:** This is a known unverified workflow; see [Phase B](plan1016-1020/PhaseB.md) for current status.
+- **Trial 12152 and six-cluster selection** — See the [earlier canvas issue and verification scope](./plan1016-1020/archive/Phase_A-F_History.md#phase-b).
 - **New analysis reports an Analyzer network error:** Check the Analyzer service and its browser-reachable address using the [detailed reference](README-reference.md#terminal-1--start-the-analyzer-server).

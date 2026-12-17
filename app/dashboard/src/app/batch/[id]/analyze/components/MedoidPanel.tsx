@@ -359,7 +359,7 @@ export default function MedoidPanel({
       )}
 
       {result ? (
-        <ResultCard r={result} onDownload={downloadYaml} />
+        <ResultCard key={`${result.cluster}:${result.rawYaml.length}:${result.rawYaml.slice(0, 48)}`} r={result} onDownload={downloadYaml} />
       ) : (
         <Alert severity="info">
           No saved medoid card for cluster {c?.cluster}. Select it above and run analysis.

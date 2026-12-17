@@ -42,6 +42,7 @@ import { noiseColor } from "@/app/_shared/utils";
 import {
   CLUSTER_HIGHLIGHT_STYLE,
   COLLISION_ASSESSED_STYLE,
+  SINGLE_TRIAL_ANALYSIS_STYLE,
   OTHER_CLUSTER_OPACITY,
   OTHER_CLUSTER_OPACITY_INDEX,
   REPLAYER_TRACE_STYLE,
@@ -196,6 +197,16 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     () => collisionAssessedTrialIdSet(collisionAssessedTrialIds),
     [collisionAssessedTrialIds],
   );
+  const showSingleTrialAnalysis = useAppSelector(
+    (state) => state.batch.showSingleTrialAnalysis,
+  );
+  const singleTrialAnalysisIds = useAppSelector(
+    (state) => state.batch.singleTrialAnalysisByEgo[egoName] ?? [],
+  );
+  const singleTrialIds = useMemo(
+    () => collisionAssessedTrialIdSet(singleTrialAnalysisIds),
+    [singleTrialAnalysisIds],
+  );
   const shapeStrings = useAppSelector((state) => state.batch.shapeStrings);
   const selectedMetric = useAppSelector((state) => state.batch.selectedMetric);
 
@@ -299,6 +310,15 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
     }
     return indices;
   }, [points, egoName, showCollisionAssessed, assessedTrialIds, pointsDrawnEpoch]);
+  const singleTrialMarkerIndices = useMemo(() => {
+    if (!showSingleTrialAnalysis || singleTrialIds.size === 0) return [] as number[];
+    const order = globalStorage.trialOrder[egoName] ?? [];
+    const indices: number[] = [];
+    for (let i = 0; i < order.length; i++) {
+      if (singleTrialIds.has(String(order[i]))) indices.push(i);
+    }
+    return indices;
+  }, [points, egoName, showSingleTrialAnalysis, singleTrialIds, pointsDrawnEpoch]);
   const traceMarkerIndices = useMemo(() => {
     const ids = new Set(
       Object.values(replayerTraceByCluster ?? {}).map(String),
@@ -1394,6 +1414,28 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
                   return null;
                 }
               })}
+            {pointsDrawnEpoch > 0 &&
+              singleTrialMarkerIndices.map((markerIndex) => {
+                try {
+                  const point = scatterplot?.getScreenPosition(markerIndex);
+                  if (!point) return null;
+                  const [cx, cy] = point;
+                  return (
+                    <circle
+                      key={`single-trial-${markerIndex}`}
+                      cx={cx}
+                      cy={cy}
+                      r={SINGLE_TRIAL_ANALYSIS_STYLE.radius}
+                      fill="none"
+                      stroke={SINGLE_TRIAL_ANALYSIS_STYLE.color}
+                      strokeWidth={2.5}
+                      style={{ pointerEvents: "none" }}
+                    />
+                  );
+                } catch {
+                  return null;
+                }
+              })}
             {pointsDrawnEpoch > 0 && showPoints && (
               <AvoidabilityMarkers egoName={egoName} order={globalStorage.trialOrder[egoName] ?? []}
                 filteredTrialIds={filteredTrialIds} scatterplot={scatterplot} />
@@ -1576,6 +1618,20 @@ export default function Plot({ egoName = "ITRI" }: { egoName?: string }) {
               sx={{ textWrap: "nowrap" }}
             >
               {`Liability attribution${assessedTrialIds.size ? ` (${assessedTrialIds.size})` : ""}`}
+            </ToggleButton>
+          </Tooltip>
+          <Tooltip describeChild title={SINGLE_TRIAL_ANALYSIS_STYLE.title}>
+            <ToggleButton
+              value="single-trial-analysis"
+              size="small"
+              selected={showSingleTrialAnalysis}
+              aria-pressed={showSingleTrialAnalysis}
+              onChange={() => {
+                dispatch(batchSlice.actions.setShowSingleTrialAnalysis(!showSingleTrialAnalysis));
+              }}
+              sx={{ textWrap: "nowrap" }}
+            >
+              {`Single-trial analysis${singleTrialIds.size ? ` (${singleTrialIds.size})` : ""}`}
             </ToggleButton>
           </Tooltip>
           <AvoidabilityToggle egoName={egoName} />

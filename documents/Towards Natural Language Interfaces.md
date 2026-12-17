@@ -10,11 +10,11 @@
 
 | 設計問題 | 目前 Dashboard 的對應 | 驗證到哪裡 |
 | --- | --- | --- |
-| **Presentation**（§10）怎麼讓文字對準它解釋的圖形？ | Phase B 把短動作標籤放在對應車輛旁。點標籤再看時間、數值、單位、狀態及來源。 | Batch 8 的 9.70 s CuttingIn 標籤可展開，看到由 Analyzer 衍生的 4.45 m 和 2.25 s。 [Phase B](../PhaseB.md) |
-| **Dialogue management**（§9）「這裡」和「這台車」指什麼？ | Phase C 的 **Ask about this moment** 帶入目前試行與播放時間，已選 actor 則一併傳入。換存檔後清除舊的播放與指稱上下文。 | Chromium 驗過 9.70 s 的固定上下文會失效，新詢問使用 0 s。 [Phase C](../PhaseC.md) |
-| **Human interaction**（§8）建議和操作怎麼分開？ | Phase C 的文字建議可關閉。Phase D 的 seek、證據報告及碰撞窗走可見預覽與明確確認。 | 已驗證取消、同一瀏覽器、短效一次核准及來源雜湊。這些執行規則是本專案的設計。 [Phase D](../PhaseD.md) |
-| **Progressive disclosure**（Tableau 產品參考）要先顯示多少？ | Phase E 先列兩個資料群和不能合併邊界的原因，六組 run 的比對藏在 **Run-pair details**，仍可追到各自的原生 JSON。 | Chromium 驗過 Batch 8／9、預設收合及 native 來源雜湊。這是同一個呈現原則的延伸。比對是否能合併取決於本專案的 AVS 來源與取樣證據。 [Phase E](../PhaseE.md) |
-| **Evaluation**（§11.5）如何證明有幫助？ | Phase F 已建立 40 個固定案例，涵蓋畫面指稱、證據限制、跨情境、權限和對抗問題。其中 32 個模型輸入可重現匯出，8 個屬於程式權限驗證。 | 本機匯出可重現。模型比較、實際操作者的任務表現和語音尚未完成。現有瀏覽器測試能證明功能可操作，使用者是否更快找到正確來源仍待量測。 [Phase F](../PhaseF.md) |
+| **Presentation**（§10）怎麼讓文字對準它解釋的圖形？ | Phase B 把短動作標籤放在對應車輛旁。點標籤再看時間、數值、單位、狀態及來源。 | Batch 8 的 9.70 s CuttingIn 標籤可展開，看到由 Analyzer 衍生的 4.45 m 和 2.25 s。 [Phase B](../plan1016-1020/archive/Phase_A-F_History.md#phase-b) |
+| **Dialogue management**（§9）「這裡」和「這台車」指什麼？ | Phase C 的 **Ask about this moment** 帶入目前試行與播放時間，已選 actor 則一併傳入。換存檔後清除舊的播放與指稱上下文。 | Chromium 驗過 9.70 s 的固定上下文會失效，新詢問使用 0 s。 [Phase C](../plan1016-1020/archive/Phase_A-F_History.md#phase-c) |
+| **Human interaction**（§8）建議和操作怎麼分開？ | Phase C 的文字建議可關閉。Phase D 的 seek、證據報告及碰撞窗走可見預覽與明確確認。 | 已驗證取消、同一瀏覽器、短效一次核准及來源雜湊。這些執行規則是本專案的設計。 [Phase D](../plan1016-1020/archive/Phase_A-F_History.md#phase-d) |
+| **Progressive disclosure**（Tableau 產品參考）要先顯示多少？ | Phase E 先列兩個資料群和不能合併邊界的原因，六組 run 的比對藏在 **Run-pair details**，仍可追到各自的原生 JSON。 | Chromium 驗過 Batch 8／9、預設收合及 native 來源雜湊。這是同一個呈現原則的延伸。比對是否能合併取決於本專案的 AVS 來源與取樣證據。 [Phase E](../plan1016-1020/archive/Phase_A-F_History.md#phase-e) |
+| **Evaluation**（§11.5）如何證明有幫助？ | Phase F 已建立 40 個固定案例，涵蓋畫面指稱、證據限制、跨情境、權限和對抗問題。其中 32 個模型輸入可重現匯出，8 個屬於程式權限驗證。 | 本機匯出可重現。模型比較、實際操作者的任務表現和語音尚未完成。現有瀏覽器測試能證明功能可操作，使用者是否更快找到正確來源仍待量測。 [Phase F](../plan1016-1020/archive/Phase_A-F_History.md#phase-f) |
 
 寫論文時可用這篇調查來解釋介面的分工，用 Tableau 文件交代呈現模式的來源，再用本專案的驗收結果說明目前做到了什麼。如果要衡量呈現模式是否有幫助，可在同一段重播上比較「原來的群集摘要」與「車旁短標籤加證據面板」，記錄正確辨識 actor、找到來源所需時間，以及把 `derived` 誤認成 `recorded` 的次數。這是建議的評估問題，目前沒有結果。
 
@@ -172,9 +172,9 @@ p.3135，§11 把後續問題分成 “knowledge, model, interaction, presentati
 | F 對話 | 計畫用來要求回答綁定目前畫面 | Phase C 完成狀態傳遞和換檔失效。五種轉移目標沒有做成獨立狀態。 |
 | G 呈現 | 會議計畫用來把車旁文字和右上角摘要分開 | Phase B 完成。文字來自註記，不來自看圖生成。 |
 
-Phase E 已完成核准的 Case Study 2／3 比較範圍。它用相同封存情境模板與明確欄位定義，比較兩批取樣的涵蓋範圍。AVS 版本與執行設定仍未驗證，速度區間也不重疊，因此兩批各保留自己的 native boundary。折疊詳細 run 比對是介面呈現的設計，這些資料判定則依據專案的 ODD 規則。 [Phase E](../PhaseE.md)
+Phase E 已完成核准的 Case Study 2／3 比較範圍。它用相同封存情境模板與明確欄位定義，比較兩批取樣的涵蓋範圍。AVS 版本與執行設定仍未驗證，速度區間也不重疊，因此兩批各保留自己的 native boundary。折疊詳細 run 比對是介面呈現的設計，這些資料判定則依據專案的 ODD 規則。 [Phase E](../plan1016-1020/archive/Phase_A-F_History.md#phase-e)
 
-Phase F 已完成固定案例和離線輸入準備。要評估實際幫助，還需執行模型比較與任務評估。語音仍是後續工作。 [Phase F](../PhaseF.md)
+Phase F 已完成固定案例和離線輸入準備。要評估實際幫助，還需執行模型比較與任務評估。語音仍是後續工作。 [Phase F](../plan1016-1020/archive/Phase_A-F_History.md#phase-f)
 
 ## 5. 論文沒有說的事
 

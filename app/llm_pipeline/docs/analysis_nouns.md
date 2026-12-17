@@ -32,7 +32,7 @@ One trial. Prompt: `llm_pipeline/prompt_templates/medoid_trial_prompt.txt`. Writ
 | --- | --- | --- | --- |
 | `resolution` | `pass_first`, `yield`, `unresolved` | How Ego met the named vehicle on this trial. | pair prompt, summary prompt, pair panel `analyze/components/IcPairPanel.tsx` |
 | `agent` | display name (`Oncoming`, `CuttingIn`, `Parking`) | One row per vehicle. A filename token `Opposite` is the same vehicle as `Oncoming`. | `analyzer/src/agent_labels.py`; dashboard twin `dashboard/src/app/api/_lib/agentNames.ts` |
-| `motive_summary` | 2–4 sentences, one paragraph | Why, in prose. | summary prompt; `cluster-analysis-status/route.ts` |
+| `motive_summary` | one short sentence | Why, in prose. | summary prompt; `cluster-analysis-status/route.ts` |
 
 ## 3. Pair: two boundary trials
 

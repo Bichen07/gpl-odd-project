@@ -2,7 +2,7 @@
 
 Run `python3 docs/demos/verify_inputs.py` from the repository root to check all three local input manifests. Each manifest pins source paths and SHA-256 values. The `results/` tree is local and ignored by Git, so a missing file requires the corresponding Analyzer output to be restored or rebuilt before the demonstration.
 
-Start the Dashboard and SSH tunnel using the laptop workflow in the repository README. The demonstrations are prepared from existing artifacts. The complete independent browser walkthrough remains to be verified and recorded in `plan1016-1020/PhaseF.md`.
+Start the Dashboard and SSH tunnel using the laptop workflow in the repository README. The demonstrations are prepared from existing artifacts. The complete independent browser walkthrough remains to be verified and recorded in the [current progress log](../../plan1016-1020/Current_Progress.md). Check the [historical input paths](../../plan1016-1020/evidence/Compatibility_Audit.md) before running the verifier.
 
 ## Single collision review
 
